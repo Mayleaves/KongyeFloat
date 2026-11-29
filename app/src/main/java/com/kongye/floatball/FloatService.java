@@ -340,38 +340,49 @@ public class FloatService extends Service {
         recoveryAnimator.addListener(new android.animation.AnimatorListenerAdapter(){boolean cancelled;@Override public void onAnimationCancel(android.animation.Animator a){cancelled=true;}@Override public void onAnimationEnd(android.animation.Animator a){if(cancelled)return;if(ball!=null){ballParams.x=toX;ballParams.y=toY;updateBall();savePosition();}clearRecovery();}});recoveryAnimator.start();handler.postDelayed(this::applyPolicy,8100);
     }
     private final Runnable ballWatchdog=new Runnable(){public void run(){if(instance!=FloatService.this)return;if(running&&Settings.canDrawOverlays(FloatService.this)){if(ball==null||!ball.isAttachedToWindow()){removeBall();try{addBall();}catch(RuntimeException ignored){}}if(captures!=null&&!captures.isActive())captureVisible=true;boolean locked=getSystemService(KeyguardManager.class).isKeyguardLocked();if(ball!=null&&!locked&&!ScreenRecordingService.running&&captureVisible&&!appMode.equals("disabled")){if(ball.getVisibility()!=View.VISIBLE)applyPolicy();if(SystemClock.uptimeMillis()>=recoveryUntil&&(touch==null||!touch.pressed)){int min=edgeGap(),minY=edgeGapY(),maxX=screenWidth()-ballParams.width-min,maxY=screenHeight()-ballParams.height-minY;int nx=GestureRules.clamp(ballParams.x,min,maxX),ny=GestureRules.clamp(ballParams.y,minY,maxY);if(nx!=ballParams.x||ny!=ballParams.y){ballParams.x=nx;ballParams.y=ny;updateBall();savePosition();}}}}handler.postDelayed(this,1500);}};
-    private void removeBall(){clearResizeReplica();cancelPull();clearRecovery();handler.removeCallbacks(fade);if(ballLoading!=null){ballLoading.stopImmediate();ballLoading=null;}if(touch!=null){handler.removeCallbacks(touch.single);handler.removeCallbacks(touch.hold);handler.removeCallbacks(touch.arm);touch=null;}if(snapAnimator!=null)snapAnimator.cancel();if(ballWindow!=null){ball.animate().cancel();try{windows.removeView(ballWindow);}catch(IllegalArgumentException ignored){}ballWindow=null;ball=null;resizeWindow=null;}}
+    private void removeBall(){if(comics!=null)comics.peekOriginal(false);clearResizeReplica();cancelPull();clearRecovery();handler.removeCallbacks(fade);if(ballLoading!=null){ballLoading.stopImmediate();ballLoading=null;}if(touch!=null){handler.removeCallbacks(touch.single);handler.removeCallbacks(touch.hold);handler.removeCallbacks(touch.arm);touch=null;}if(snapAnimator!=null)snapAnimator.cancel();if(ballWindow!=null){ball.animate().cancel();try{windows.removeView(ballWindow);}catch(IllegalArgumentException ignored){}ballWindow=null;ball=null;resizeWindow=null;}}
     private void wakeBall(){if(stopping)return;handler.removeCallbacks(fade);if(ball!=null){ball.animate().cancel();ball.setScaleX(1);ball.setScaleY(1);ball.setAlpha(appMode.equals("hidden")?1:comicLoading?1f:baseAlpha());if(!comicLoading)handler.postDelayed(fade,3000);}}
     private void vibrate(){if(Prefs.of(this).getBoolean("haptic",true)){Vibrator v=(Vibrator)getSystemService(VIBRATOR_SERVICE);if(v!=null&&v.hasVibrator())v.vibrate(VibrationEffect.createOneShot(12,VibrationEffect.DEFAULT_AMPLITUDE));}}
     private void savePosition(){Prefs.of(this).edit().putInt("x",ballParams.x).putInt("y",ballParams.y).apply();if(browser!=null)browser.keepBallReachable();}
     private class BallTouch implements View.OnTouchListener {
         float downX,downY,lastMoveX,lastMoveY,anchorX,anchorY,pointerX,pointerY;int initialX,initialY,maxFollow;long downAt;
-        boolean moved,dragging,pendingTap,holdTriggered,holdMoved,pressed,armed,drawing,pulled;
-        final Runnable single=()->{pendingTap=false;if(ball!=null)ball.performClick();};
-        final Runnable hold=()->{if(!pressed||moved||dragging)return;handler.removeCallbacks(single);pendingTap=false;holdTriggered=true;holdMoved=false;touchReceipt("HOLD",downX,downY);vibrate();perform(Prefs.action(FloatService.this,"long"));};
+        boolean moved,dragging,pendingTap,holdTriggered,holdMoved,pressed,armed,drawing,pulled,comicPress,pendingComicTap;
+        final Runnable single=()->{pendingTap=false;boolean comic=pendingComicTap;pendingComicTap=false;if(comic){if(comicActive())comics.showActions();}else if(ball!=null)ball.performClick();};
+        final Runnable hold=()->{if(!pressed||moved||dragging)return;handler.removeCallbacks(single);pendingTap=pendingComicTap=false;holdTriggered=true;holdMoved=false;touchReceipt("HOLD",downX,downY);vibrate();if(comicPress){if(comicActive())comics.peekOriginal(true);}else perform(Prefs.action(FloatService.this,"long"));};
         final Runnable arm=()->{if(!pressed||!dragging||armed)return;armed=true;anchorX=captureX();anchorY=captureY();vibrate();showCaptureCross();Prefs.of(FloatService.this).edit().putString("drag_cross_state","yellow").apply();};
         private void reset(){cancelPull();handler.removeCallbacks(hold);handler.removeCallbacks(arm);hideCaptureTarget();if(ball!=null){ball.setScaleX(1);ball.setScaleY(1);}}
         private void restore(){ballParams.x=initialX;ballParams.y=initialY;updateBall();}
         @Override public boolean onTouch(View view,MotionEvent event){
             pointerX=event.getRawX();pointerY=event.getRawY();
             switch(event.getActionMasked()){
-                case MotionEvent.ACTION_DOWN->{touchReceipt("DOWN",event.getRawX(),event.getRawY());clearRecovery();wakeBall();if(snapAnimator!=null)snapAnimator.cancel();if(followReturning){ballParams.x=followHomeX;ballParams.y=followHomeY;followReturning=false;updateBall();}downX=lastMoveX=event.getRawX();downY=lastMoveY=event.getRawY();initialX=ballParams.x;initialY=ballParams.y;downAt=SystemClock.uptimeMillis();moved=dragging=holdTriggered=holdMoved=armed=drawing=pulled=false;pressed=true;maxFollow=0;handler.postDelayed(hold,650);return true;}
+                case MotionEvent.ACTION_DOWN->{touchReceipt("DOWN",event.getRawX(),event.getRawY());comicPress=comicActive();if(comicPress&&pendingTap)handler.removeCallbacks(single);clearRecovery();wakeBall();if(snapAnimator!=null)snapAnimator.cancel();if(followReturning){ballParams.x=followHomeX;ballParams.y=followHomeY;followReturning=false;updateBall();}downX=lastMoveX=event.getRawX();downY=lastMoveY=event.getRawY();initialX=ballParams.x;initialY=ballParams.y;downAt=SystemClock.uptimeMillis();moved=dragging=holdTriggered=holdMoved=armed=drawing=pulled=false;pressed=true;maxFollow=0;handler.postDelayed(hold,comicPress?400:650);return true;}
                 case MotionEvent.ACTION_MOVE->{
                     float dx=event.getRawX()-downX,dy=event.getRawY()-downY;
-                    if(holdTriggered){if(Math.hypot(dx,dy)>dp(12))holdMoved=true;if(holdMoved&&quickDock.isVisible())quickDock.hover(event.getRawX(),event.getRawY());return true;}
+                    if(holdTriggered){if(Math.hypot(dx,dy)>dp(12))holdMoved=true;if(!comicPress&&holdMoved&&quickDock.isVisible())quickDock.hover(event.getRawX(),event.getRawY());return true;}
                     long duration=SystemClock.uptimeMillis()-downAt;if(Math.hypot(dx,dy)>dp(8)){moved=true;handler.removeCallbacks(hold);}
-                    if(!dragging&&GestureRules.isDrag(dx,dy,duration,dp(8))){dragging=true;handler.removeCallbacks(single);pendingTap=false;vibrate();Prefs.of(FloatService.this).edit().putString("drag_cross_state","red").apply();handler.postDelayed(arm,450);}
+                    if(!dragging&&GestureRules.isDrag(dx,dy,duration,dp(8))){dragging=true;handler.removeCallbacks(single);pendingTap=pendingComicTap=false;vibrate();if(!comicPress){Prefs.of(FloatService.this).edit().putString("drag_cross_state","red").apply();handler.postDelayed(arm,450);}}
                     if(dragging){
                         if(!pulled&&pullingFromEdge(initialX,dx)){pulled=true;animatePull();}
                         ballParams.x=GestureRules.dragPosition(initialX,event.getRawX(),downX);ballParams.y=GestureRules.dragPosition(initialY,event.getRawY(),downY);updateBall();
-                        if(armed){drawing|=Math.hypot(captureX()-anchorX,captureY()-anchorY)>dp(12);}
-                        else if(Math.hypot(event.getRawX()-lastMoveX,event.getRawY()-lastMoveY)>dp(2)){handler.removeCallbacks(arm);handler.postDelayed(arm,450);lastMoveX=event.getRawX();lastMoveY=event.getRawY();}
-                        showCaptureCross();
+                        if(!comicPress){
+                            if(armed){drawing|=Math.hypot(captureX()-anchorX,captureY()-anchorY)>dp(12);}
+                            else if(Math.hypot(event.getRawX()-lastMoveX,event.getRawY()-lastMoveY)>dp(2)){handler.removeCallbacks(arm);handler.postDelayed(arm,450);lastMoveX=event.getRawX();lastMoveY=event.getRawY();}
+                            showCaptureCross();
+                        }
                     }else if(moved&&Math.abs(dy)>Math.abs(dx)*1.2f){int offset=Math.round(GestureRules.followOffset(dy,dp(64)));ballParams.y=GestureRules.clamp(initialY+offset,edgeGapY(),screenHeight()-ballParams.height-edgeGapY());maxFollow=Math.abs(offset)>Math.abs(maxFollow)?offset:maxFollow;updateBall();ball.setScaleX(.94f);ball.setScaleY(1.06f);}
                     return true;
                 }
                 case MotionEvent.ACTION_UP->{
                     touchReceipt("UP",event.getRawX(),event.getRawY());pressed=false;reset();float dx=event.getRawX()-downX,dy=event.getRawY()-downY;long duration=SystemClock.uptimeMillis()-downAt;
+                    if(comicPress){
+                        comicPress=false;if(comics!=null)comics.peekOriginal(false);moved|=Math.hypot(dx,dy)>dp(8);
+                        if(holdTriggered||duration>=400){handler.removeCallbacks(single);pendingTap=pendingComicTap=false;holdTriggered=false;return true;}
+                        if(moved||dragging){handler.removeCallbacks(single);pendingTap=pendingComicTap=false;if(dragging)snap();else animateFollowHome(initialX,initialY,()->{});return true;}
+                        restore();
+                        if(pendingTap){handler.removeCallbacks(single);pendingTap=pendingComicTap=false;vibrate();if(comicActive())comics.toggleOriginal();}
+                        else{pendingTap=pendingComicTap=true;handler.postDelayed(single,ViewConfiguration.getDoubleTapTimeout());}
+                        return true;
+                    }
                     if(holdTriggered){if(quickDock.isVisible()){if(holdMoved)quickDock.hover(event.getRawX(),event.getRawY());quickDock.release();}holdTriggered=false;return true;}
                     moved|=Math.hypot(dx,dy)>dp(8);
                     if(dragging){
@@ -390,10 +401,10 @@ public class FloatService extends Service {
                         if(exitNow)perform(action);
                     }
                     else if(!moved&&duration>=650){handler.removeCallbacks(single);pendingTap=false;perform(Prefs.action(FloatService.this,"long"));if(quickDock.isVisible())quickDock.close();}
-                    else if(!moved){restore();if(comicActive()){handler.removeCallbacks(single);pendingTap=false;comics.showActions();return true;}if(subtitles.isActive()){handler.removeCallbacks(single);pendingTap=false;subtitles.showActions();return true;}if(pendingTap){handler.removeCallbacks(single);pendingTap=false;vibrate();perform(Prefs.action(FloatService.this,"double"));}else{pendingTap=true;handler.postDelayed(single,ViewConfiguration.getDoubleTapTimeout());}}
+                    else if(!moved){restore();if(subtitles.isActive()){handler.removeCallbacks(single);pendingTap=false;subtitles.showActions();return true;}if(pendingTap){handler.removeCallbacks(single);pendingTap=false;vibrate();perform(Prefs.action(FloatService.this,"double"));}else{pendingTap=true;pendingComicTap=false;handler.postDelayed(single,ViewConfiguration.getDoubleTapTimeout());}}
                     else animateFollowHome(initialX,initialY,()->{});return true;
                 }
-                case MotionEvent.ACTION_CANCEL->{touchReceipt("CANCEL",event.getRawX(),event.getRawY());pressed=false;reset();handler.removeCallbacks(single);pendingTap=false;quickDock.close();if(dragging)snap();else restore();holdTriggered=false;return true;}
+                case MotionEvent.ACTION_CANCEL->{touchReceipt("CANCEL",event.getRawX(),event.getRawY());pressed=false;reset();handler.removeCallbacks(single);pendingTap=pendingComicTap=false;if(comicPress&&comics!=null)comics.peekOriginal(false);comicPress=false;quickDock.close();if(dragging)snap();else restore();holdTriggered=false;return true;}
             }
             return true;
         }

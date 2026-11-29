@@ -10,47 +10,65 @@ final class ComicFrame {
     final List<Block> blocks;
     final String key;
     ComicFrame(int w,int h,List<Block> blocks){width=w;height=h;this.blocks=List.copyOf(blocks);StringBuilder k=new StringBuilder();for(Block b:blocks)k.append(b.text().length()).append(':').append(b.text()).append('|');key=k.toString();}
+    private record Source(String text,Rect box,boolean vertical,float font,int bubble,List<int[]> letters){}
     static ComicFrame read(Text text,Bitmap image,String language){
-        ArrayList<Block> result=new ArrayList<>();
+        ArrayList<Block> result=new ArrayList<>();ArrayList<Source> sources=new ArrayList<>();
         ComicBubbleMap paper=new ComicBubbleMap(image.getWidth(),image.getHeight(),image::getPixel);
-        LinkedHashMap<String,ArrayList<Block>> groups=new LinkedHashMap<>();int unique=0;
         for(Text.TextBlock raw:text.getTextBlocks()){
-            Rect box=raw.getBoundingBox();if(box==null||box.width()<5||box.height()<8||raw.getText().isBlank())continue;
-            ArrayList<Text.Line> lines=new ArrayList<>(raw.getLines());int tall=0;
-            for(Text.Line line:lines){Rect r=line.getBoundingBox();if(r!=null&&r.height()>r.width()*1.25f)tall++;}
-            boolean vertical=!language.equals("en")&&(tall>0&&tall*2>=lines.size());
-            if(vertical)lines.sort((a,b)->{Rect x=a.getBoundingBox(),y=b.getBoundingBox();if(x==null||y==null)return 0;int cmp=Integer.compare(y.centerX(),x.centerX());return cmp!=0?cmp:Integer.compare(x.top,y.top);});
-            StringJoiner content=new StringJoiner(vertical?"":" ");float font=0;
-            for(Text.Line line:lines){String value=line.getText().trim();content.add(vertical?value.replaceAll("\\s+",""):value);Rect r=line.getBoundingBox();if(r!=null)font=Math.max(font,vertical?r.width():r.height());}
-            String value=content.toString().trim();if(value.isEmpty())continue;
-            box=new Rect(box);box.inset(-3,-3);if(!box.intersect(0,0,image.getWidth(),image.getHeight()))continue;
-            int white=0,black=0,total=0,edgeWhite=0,edgeBlack=0,edgeTotal=0;
-            for(int y=box.top;y<box.bottom;y+=3)for(int x=box.left;x<box.right;x+=3){int p=image.getPixel(x,y),r=Color.red(p),g=Color.green(p),b=Color.blue(p);total++;if(Math.min(r,Math.min(g,b))>222)white++;if(Math.max(r,Math.max(g,b))<32)black++;}
-            for(int y=box.top;y<box.bottom;y+=2)for(int x:new int[]{box.left,box.right-1}){int p=image.getPixel(x,y);edgeTotal++;if(Math.min(Color.red(p),Math.min(Color.green(p),Color.blue(p)))>222)edgeWhite++;if(Math.max(Color.red(p),Math.max(Color.green(p),Color.blue(p)))<32)edgeBlack++;}
-            for(int x=box.left;x<box.right;x+=2)for(int y:new int[]{box.top,box.bottom-1}){int p=image.getPixel(x,y);edgeTotal++;if(Math.min(Color.red(p),Math.min(Color.green(p),Color.blue(p)))>222)edgeWhite++;if(Math.max(Color.red(p),Math.max(Color.green(p),Color.blue(p)))<32)edgeBlack++;}
-            // Only erase text on nearly plain light/dark backgrounds; preserve detailed artwork.
-            int background=white>total*.45f&&edgeWhite>edgeTotal*.84f?Color.WHITE:black>total*.45f&&edgeBlack>edgeTotal*.84f?Color.BLACK:0;
-            int bubble=paper.bubble(box.left+3,box.top+3,box.right-3,box.bottom-3);
-            if(background==0&&bubble!=0)background=Color.WHITE;
-            if(background==0)continue;
-            if(background==Color.WHITE&&bubble==0)continue;
-            Block item=new Block(value,box,vertical,Math.max(10,font),background,null,box);
-            String group=bubble>0&&background==Color.WHITE?bubble+":"+vertical:"single:"+(unique++);
-            groups.computeIfAbsent(group,k->new ArrayList<>()).add(item);if(groups.size()>=80)break;
+            int tall=0;for(Text.Line line:raw.getLines()){Rect box=line.getBoundingBox();if(box!=null&&box.height()>box.width()*1.25f)tall++;}
+            boolean vertical=!language.equals("en")&&tall>0&&tall*2>=raw.getLines().size();
+            for(Text.Line line:raw.getLines()){
+                Rect lineBox=line.getBoundingBox();if(lineBox==null||line.getText().isBlank()||line.getConfidence()<.25f)continue;
+                ArrayList<Text.Element> elements=new ArrayList<>(line.getElements());ArrayList<Text.Element> chunk=new ArrayList<>();Rect previous=null;
+                float font=Math.max(4,vertical?lineBox.width():lineBox.height());
+                for(Text.Element element:elements){Rect box=element.getBoundingBox();if(box==null)continue;
+                    int gap=previous==null?0:vertical?box.top-previous.bottom:box.left-previous.right;
+                    if(gap>font*1.8f&&!chunk.isEmpty()){addSource(sources,chunk,vertical,font,paper,image);chunk.clear();}
+                    chunk.add(element);previous=box;
+                }
+                if(!chunk.isEmpty())addSource(sources,chunk,vertical,font,paper,image);
+            }
         }
-        for(var entry:groups.entrySet()){
-            ArrayList<Block> group=entry.getValue();
-            boolean vertical=group.get(0).vertical();
-            group.sort((a,b)->vertical?Integer.compare(b.bounds().right,a.bounds().right):Integer.compare(a.bounds().top,b.bounds().top));
-            Rect box=new Rect();StringJoiner joined=new StringJoiner(vertical?"":" ");float font=0;
-            for(Block block:group){box.union(block.bounds());joined.add(block.text());font=Math.max(font,block.font());}
-            Path clip=null;Rect textBounds=new Rect(box);
-            if(!entry.getKey().startsWith("single:")){int id=Integer.parseInt(entry.getKey().substring(0,entry.getKey().indexOf(':')));clip=new Path();var spans=paper.spans(id,box.left,box.top,box.right,box.bottom);for(int[] span:spans)clip.addRect(span[0],span[1],span[2],span[3],Path.Direction.CW);int[] inner=ComicBubbleMap.innerBounds(spans);if(inner!=null)textBounds.set(inner[0],inner[1],inner[2],inner[3]);}
-            result.add(new Block(joined.toString(),box,vertical,font,group.get(0).background(),clip,textBounds));
+        int[] parent=new int[sources.size()];for(int i=0;i<parent.length;i++)parent[i]=i;
+        for(int i=0;i<sources.size();i++)for(int j=0;j<i;j++){
+            Source a=sources.get(i),b=sources.get(j);
+            if(a.vertical()==b.vertical()&&a.bubble()==b.bubble()&&ComicRegionPolicy.near(coords(a.box()),coords(b.box()),Math.max(a.font(),b.font()),a.vertical()))parent[root(parent,i)]=root(parent,j);
         }
-        result.sort(Comparator.comparingInt((Block b)->b.bounds().top).thenComparing(Comparator.comparingInt((Block b)->b.bounds().right).reversed()));
+        LinkedHashMap<Integer,ArrayList<Source>> groups=new LinkedHashMap<>();for(int i=0;i<sources.size();i++)groups.computeIfAbsent(root(parent,i),k->new ArrayList<>()).add(sources.get(i));
+        for(var group:groups.values()){
+            if(result.size()>=80)break;boolean vertical=group.get(0).vertical();
+            group.sort((a,b)->vertical?Integer.compare(b.box().right,a.box().right):Integer.compare(a.box().top,b.box().top));
+            Rect original=new Rect();StringJoiner joined=new StringJoiner(vertical?"":" ");float font=0;ArrayList<int[]> letters=new ArrayList<>();
+            for(Source source:group){original.union(source.box());joined.add(source.text());font=Math.max(font,source.font());letters.addAll(source.letters());}
+            Rect region=new Rect(original);int padding=Math.max(4,Math.round(font*.65f));region.inset(-padding,-padding);region.intersect(0,0,image.getWidth(),image.getHeight());
+            boolean light=paperShare(image,region,true)>.40f,dark=paperShare(image,region,false)>.40f;if(!light&&!dark)continue;
+            var shade=ComicPaperColor.sample(image::getPixel,region.left,region.top,region.right,region.bottom,light);if(!shade.uniform())continue;
+            var safe=ComicRegionPolicy.spans(image::getPixel,region.left,region.top,region.right,region.bottom,original.centerX(),shade.color(),letters);
+            int[] inner=ComicBubbleMap.innerBounds(safe);if(inner==null)continue;
+            Rect textBounds=new Rect(inner[0],inner[1]+1,inner[2],inner[3]-1);if(textBounds.width()<font*.75f||textBounds.height()<font*.75f)continue;
+            // Placement uses continuous paper, but every recognized glyph must be erased even when
+            // it lies off the bubble's centre line. The OCR boxes, not the placement rectangle,
+            // bound this mask, so intervening character artwork is never filled wholesale.
+            var ink=ComicInkMask.spans(image::getPixel,region.left,region.top,region.right,region.bottom,shade.color(),List.of(),letters);if(ink.isEmpty())continue;
+            Path clip=new Path();for(int[] span:ink)clip.addRect(span[0],span[1],span[2],span[3],Path.Direction.CW);
+            result.add(new Block(joined.toString(),region,vertical,font,shade.color(),clip,textBounds));
+        }
+        result.sort(Comparator.comparingInt((Block block)->block.bounds().top).thenComparing(Comparator.comparingInt((Block block)->block.bounds().right).reversed()));
         return new ComicFrame(image.getWidth(),image.getHeight(),result);
     }
+    private static int root(int[] parent,int at){while(parent[at]!=at){parent[at]=parent[parent[at]];at=parent[at];}return at;}
+    private static int[] coords(Rect r){return new int[]{r.left,r.top,r.right,r.bottom};}
+    private static void addSource(List<Source> sources,List<Text.Element> elements,boolean vertical,float font,ComicBubbleMap paper,Bitmap image){
+        Rect box=new Rect();StringJoiner value=new StringJoiner(vertical?"":" ");ArrayList<int[]> letters=new ArrayList<>();
+        for(Text.Element element:elements){Rect rect=element.getBoundingBox();if(rect==null)continue;box.union(rect);value.add(element.getText());
+            letters.add(padded(rect,image));
+            for(Text.Symbol symbol:element.getSymbols()){Rect glyph=symbol.getBoundingBox();if(glyph!=null)letters.add(padded(glyph,image));}
+        }
+        if(box.isEmpty()||letters.isEmpty()||value.toString().codePoints().noneMatch(Character::isLetter))return;
+        sources.add(new Source(value.toString(),box,vertical,font,paper.bubble(box.left,box.top,box.right,box.bottom),letters));
+    }
+    private static int[] padded(Rect source,Bitmap image){Rect r=new Rect(source);int pad=Math.max(2,Math.min(8,Math.round(Math.min(r.width(),r.height())*.30f)));r.inset(-pad,-pad);r.intersect(0,0,image.getWidth(),image.getHeight());return coords(r);}
+    private static float paperShare(Bitmap image,Rect box,boolean light){int count=0,total=0;for(int y=box.top;y<box.bottom;y+=2)for(int x=box.left;x<box.right;x+=2){int p=image.getPixel(x,y);total++;if(light?ComicPaperColor.light(p):ComicPaperColor.luminance(p)<105)count++;}return count/(float)Math.max(1,total);}
     static int[] fingerprint(Bitmap bitmap){int[] pixels=new int[40*60];int i=0;for(int y=0;y<60;y++)for(int x=0;x<40;x++)pixels[i++]=bitmap.getPixel(Math.min(bitmap.getWidth()-1,(x*2+1)*bitmap.getWidth()/80),Math.min(bitmap.getHeight()-1,(y*2+1)*bitmap.getHeight()/120));return pixels;}
     static boolean similar(int[] a,int[] b){if(a==null||b==null||a.length!=b.length)return false;int changed=0;for(int i=0;i<a.length;i++){int d=Math.abs(Color.red(a[i])-Color.red(b[i]))+Math.abs(Color.green(a[i])-Color.green(b[i]))+Math.abs(Color.blue(a[i])-Color.blue(b[i]));if(d>60&&++changed>18)return false;}return true;}
 }

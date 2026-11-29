@@ -10,7 +10,7 @@ import android.view.*;
 import android.widget.*;
 
 public class ComicSettingsActivity extends Activity {
-    private static final String[] CODES = {"ja", "en", "ko"}, NAMES = {"日语", "英语", "韩语"};
+    private static final String[] CODES = {"auto", "ja", "en", "ko"}, NAMES = {"自动", "日语", "英语", "韩语"};
     private int language;
     private boolean api;
     private EditText endpoint, model, key;
@@ -29,7 +29,7 @@ public class ComicSettingsActivity extends Activity {
 
         var prefs = Prefs.of(this);
         api = "api".equals(prefs.getString("comic_engine", "offline"));
-        language = Math.max(0, java.util.Arrays.asList(CODES).indexOf(prefs.getString("comic_source", "ja")));
+        language = Math.max(0, java.util.Arrays.asList(CODES).indexOf(prefs.getString("comic_source", "auto")));
 
         LinearLayout shell = Ui.column(this);
         shell.setBackgroundColor(Ui.BG);
@@ -61,7 +61,7 @@ public class ComicSettingsActivity extends Activity {
         Ui.gap(body, 8);
 
         LinearLayout engine = card(body);
-        SelectionCard offline = new SelectionCard(this, "离线翻译", "无需 Key · 首次下载模型需 Wi-Fi");
+        SelectionCard offline = new SelectionCard(this, "离线翻译", "无需 Key · 首次使用需联网下载语言模型");
         SelectionCard online = new SelectionCard(this, "API 翻译", "使用你配置的模型翻译");
         engine.addView(offline, new LinearLayout.LayoutParams(-1, -2));
         Ui.gap(engine, 8);
@@ -120,7 +120,7 @@ public class ComicSettingsActivity extends Activity {
 
         LinearLayout layoutHint = Ui.row(this);
         layoutHint.addView(Ui.icon(this, "check", Ui.GREEN, 15));
-        TextView layoutText = Ui.text(this, "保留横排与竖排气泡，按框体自动调整行距", 12, Ui.MUTED, false);
+        TextView layoutText = Ui.text(this, "自动判断日语、英语或韩语，保留原文排版", 12, Ui.MUTED, false);
         Ui.pad(layoutText, 8, 0, 0, 0);
         layoutHint.addView(layoutText, new LinearLayout.LayoutParams(0, -2, 1));
         langCard.addView(layoutHint);

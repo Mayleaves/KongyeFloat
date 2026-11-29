@@ -15,23 +15,40 @@ import org.json.*;
 /** Headless diagnostics on explicitly supplied local samples. Never opens another application. */
 public class ComicImageCheckReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c,Intent intent){
+        if("original-checks".equals(intent.getStringExtra("control"))){PendingResult pending=goAsync();new ComicOriginalChecks(c,pending::finish).start();return;}
+        if("bubble-render-checks".equals(intent.getStringExtra("control"))){PendingResult pending=goAsync();ComicBubbleRenderChecks.run(c,pending::finish);return;}
         String control=intent.getStringExtra("control");if(control!=null){control(c,intent,control);return;}
         String name=intent.getStringExtra("name"),language=intent.getStringExtra("language");
         if(name==null||!name.matches("[a-z0-9-]+"))return;
         File folder=c.getExternalFilesDir("comic-check");Bitmap image=BitmapFactory.decodeFile(new File(folder,name+".jpg").getPath());if(image==null)return;
-        String lang="ja".equals(language)?"ja":"en";
-        TextRecognizer reader=lang.equals("ja")?TextRecognition.getClient(new JapaneseTextRecognizerOptions.Builder().build()):TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-        PendingResult pending=goAsync();reader.process(InputImage.fromBitmap(image,0)).addOnCompleteListener(task->{
-            JSONObject report=new JSONObject();try{
-                if(!task.isSuccessful())throw new IOException("OCR failed");ComicFrame frame=ComicFrame.read(task.getResult(),image,lang);
-                JSONArray blocks=new JSONArray();ArrayList<String> layoutText=new ArrayList<>();
-                for(var block:frame.blocks){blocks.put(new JSONObject().put("text",block.text()).put("vertical",block.vertical()).put("bounds",block.bounds().toShortString()));layoutText.add("这是排版测试译文，用于检查标点、换行及边界。");}
-                report.put("phase","layout_complete").put("ocr",task.getResult().getText()).put("blocks",blocks).put("count",frame.blocks.size());
-                ComicOverlayView view=new ComicOverlayView(c);view.measure(View.MeasureSpec.makeMeasureSpec(image.getWidth(),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(image.getHeight(),View.MeasureSpec.EXACTLY));view.layout(0,0,image.getWidth(),image.getHeight());view.show(frame,layoutText,new Rect(0,0,image.getWidth(),image.getHeight()));
-                Bitmap rendered=image.copy(Bitmap.Config.ARGB_8888,true);view.draw(new Canvas(rendered));try(FileOutputStream out=new FileOutputStream(new File(folder,name+"-layout.png"))){rendered.compress(Bitmap.CompressFormat.PNG,100,out);}rendered.recycle();
-            }catch(Exception error){try{report.put("error",error.getClass().getSimpleName()).put("phase","failed");}catch(JSONException ignored){}}
-            finally{try{Files.writeString(new File(folder,name+"-layout.json").toPath(),report.toString(2));}catch(Exception ignored){}image.recycle();reader.close();pending.finish();}
+        String lang=Set.of("ja","en","ko").contains(language==null?"":language)?language:"auto";
+        ComicRecognizer reader=new ComicRecognizer();PendingResult pending=goAsync();
+        reader.process(image,lang).addOnCompleteListener(task->{
+            if(!task.isSuccessful()){writeFailure(folder,name,task.getException());image.recycle();reader.close();pending.finish();return;}
+            ComicRecognizer.Result recognized=task.getResult();
+            try{
+                ComicFrame frame=ComicFrame.read(recognized.text(),recognized.image(),recognized.language());
+                JSONObject report=new JSONObject().put("ocr",recognized.text().getText()).put("detected",recognized.language()).put("width",frame.width).put("height",frame.height);
+                JSONArray lines=new JSONArray();for(var raw:recognized.text().getTextBlocks())for(var line:raw.getLines())lines.put(new JSONObject().put("text",line.getText()).put("confidence",line.getConfidence()).put("bounds",String.valueOf(line.getBoundingBox())));report.put("lines",lines);
+                if(intent.getBooleanExtra("translate",false)&&Set.of("en","ja","ko").contains(recognized.language())&&!frame.blocks.isEmpty()){
+                    var translator=com.google.mlkit.nl.translate.Translation.getClient(new com.google.mlkit.nl.translate.TranslatorOptions.Builder().setSourceLanguage(recognized.language()).setTargetLanguage("zh").build());
+                    translator.downloadModelIfNeeded(new com.google.mlkit.common.model.DownloadConditions.Builder().build()).addOnCompleteListener(model->{
+                        if(!model.isSuccessful()){writeFailure(folder,name,model.getException());translator.close();pending.finish();return;}
+                        ArrayList<com.google.android.gms.tasks.Task<String>> jobs=new ArrayList<>();for(var block:frame.blocks)jobs.add(translator.translate(block.text()));
+                        com.google.android.gms.tasks.Tasks.whenAllComplete(jobs).addOnCompleteListener(done->{try{ArrayList<String> translated=new ArrayList<>();for(var job:jobs)translated.add(job.getResult());render(c,folder,name,image,frame,translated,report.put("actualTranslation",true));}catch(Exception error){writeFailure(folder,name,error);}finally{image.recycle();translator.close();pending.finish();}});
+                    });
+                }else{ArrayList<String> layoutText=new ArrayList<>();for(var block:frame.blocks)layoutText.add("测试译文");render(c,folder,name,image,frame,layoutText,report.put("layoutOnly",true));image.recycle();pending.finish();}
+            }catch(Exception error){writeFailure(folder,name,error);image.recycle();pending.finish();}
+            finally{if(recognized.image()!=image)recognized.image().recycle();reader.close();}
         });
+    }
+    private static void writeFailure(File folder,String name,Exception error){try{Files.writeString(new File(folder,name+"-layout.json").toPath(),new JSONObject().put("phase","failed").put("error",String.valueOf(error)).toString(2));}catch(Exception ignored){}}
+    private static void render(Context c,File folder,String name,Bitmap image,ComicFrame frame,List<String> translated,JSONObject report)throws Exception{
+        JSONArray blocks=new JSONArray();for(var block:frame.blocks)blocks.put(new JSONObject().put("text",block.text()).put("vertical",block.vertical()).put("bounds",block.bounds().toShortString()).put("textBounds",block.textBounds().toShortString()));
+        ComicOverlayView view=new ComicOverlayView(c);view.layout(0,0,image.getWidth(),image.getHeight());view.show(frame,translated,new Rect(0,0,image.getWidth(),image.getHeight()));
+        Bitmap rendered=image.copy(Bitmap.Config.ARGB_8888,true);view.draw(new Canvas(rendered));try(FileOutputStream out=new FileOutputStream(new File(folder,name+"-layout.png"))){rendered.compress(Bitmap.CompressFormat.PNG,100,out);}rendered.recycle();
+        var field=ComicOverlayView.class.getDeclaredField("drawings");field.setAccessible(true);
+        report.put("phase","complete").put("count",frame.blocks.size()).put("drawn",((List<?>)field.get(view)).size()).put("blocks",blocks).put("translations",new JSONArray(translated));Files.writeString(new File(folder,name+"-layout.json").toPath(),report.toString(2));
     }
     private static void control(Context c,Intent intent,String command){
         JSONObject report=new JSONObject();try{
@@ -47,12 +64,13 @@ public class ComicImageCheckReceiver extends BroadcastReceiver {
             if(command.equals("app-on")||command.equals("app-off"))prefs.edit().putBoolean("app_skip_com.kongye.comicad.fixture",command.equals("app-on")).commit();
             if((command.startsWith("ad-")||command.startsWith("app-"))&&AssistService.instance!=null)AssistService.instance.adSkipSettingsChanged();
             if(command.equals("source-en")||command.equals("source-ja"))prefs.edit().putString("comic_source",command.endsWith("ja")?"ja":"en").putString("comic_engine","offline").commit();
+            if(command.equals("source-auto"))prefs.edit().putString("comic_source","auto").commit();
             if(command.equals("stop")&&FloatService.instance!=null)FloatService.instance.stopComics();
             if(command.equals("start")&&FloatService.instance!=null)FloatService.instance.perform("comic");
             report.put("connected",AssistService.instance!=null).put("running",FloatService.running).put("foreground",AssistService.foregroundPackage);
             report.put("adClicks",AdSkipController.debugClicks).put("adPackage",AdSkipController.debugPackage).put("adLabel",AdSkipController.debugLabel).put("adCandidate",AdSkipController.debugCandidate);
             if(FloatService.instance!=null){var field=FloatService.class.getDeclaredField("comics");field.setAccessible(true);Object session=field.get(FloatService.instance);
-                if(session!=null){for(String key:new String[]{"active","busy","translating","generation","status","boundPackage"}){var f=ComicSession.class.getDeclaredField(key);f.setAccessible(true);report.put(key,f.get(session));}
+                if(session!=null){for(String key:new String[]{"active","busy","translating","generation","status","boundPackage","sourceLanguage","language"}){var f=ComicSession.class.getDeclaredField(key);f.setAccessible(true);report.put(key,f.get(session));}
                     for(String key:new String[]{"area","panel"}){var f=ComicSession.class.getDeclaredField(key);f.setAccessible(true);Object value=f.get(session);report.put(key,key.equals("panel")?value!=null:String.valueOf(value));}
                     var blocked=ComicSession.class.getDeclaredField("blocked");blocked.setAccessible(true);report.put("blocked",((java.util.function.BooleanSupplier)blocked.get(session)).getAsBoolean());
                     var f=ComicSession.class.getDeclaredField("overlay");f.setAccessible(true);Object view=f.get(session);if(view!=null){var drawings=ComicOverlayView.class.getDeclaredField("drawings");drawings.setAccessible(true);report.put("drawings",((java.util.List<?>)drawings.get(view)).size());}
