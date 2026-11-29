@@ -12,8 +12,8 @@ android {
         applicationId = "com.kongye.floatball"
         minSdk = 26
         targetSdk = 36
-        versionCode = 133
-        versionName = "3.5.5"
+        versionCode = 135
+        versionName = "3.5.7"
     }
     // Keep a universal build and emit smaller, functionally identical device builds.
     splits {

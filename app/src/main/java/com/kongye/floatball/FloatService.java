@@ -606,23 +606,21 @@ public class FloatService extends Service {
     private static String menuLabel(String id){return switch(id){case "recent_apps"->"最近软件";case "browser"->"浏览器";case "settings"->"空叶设置";default->Prefs.label(id);};}
     private EditText editor(String hint,int lines){EditText e=new EditText(this);e.setTextColor(Ui.INK);Ui.textSize(e,14);e.setHintTextColor(Ui.MUTED);e.setHint(hint);e.setGravity(Gravity.TOP);e.setMinLines(lines);e.setBackground(Ui.bg(Ui.BG,16,this));Ui.pad(e,14,13,14,13);e.setSelectAllOnFocus(false);return e;}
     private void showNotes(){
-        LinearLayout body=showPanel("便签","自动保存在本机",true);
-        EditText e=editor("记下此刻的想法…",6);e.setText(Prefs.of(this).getString("note",""));e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100000)});
-        body.addView(e,new LinearLayout.LayoutParams(-1,Math.min(dp(220),screenHeight()/3)));
-        e.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){Prefs.of(FloatService.this).edit().putString("note",s.toString()).apply();}public void afterTextChanged(Editable s){}});
-        Ui.gap(body,14);
-        LinearLayout actions=Ui.row(this);
-        TextView clear=Ui.button(this,"清空",false,()->{
-            if(e.getText().toString().isEmpty()){toast("便签已经是空的");return;}
-            e.setText("");
-            toast("便签已清空");
-        });
-        clear.setContentDescription("清空便签");
-        LinearLayout.LayoutParams clearAt=new LinearLayout.LayoutParams(0,-2,1);
-        clearAt.rightMargin=dp(8);
-        actions.addView(clear,clearAt);
-        actions.addView(Ui.button(this,"复制便签",true,()->copy(e.getText().toString())),new LinearLayout.LayoutParams(0,-2,1));
-        body.addView(actions);
+        LinearLayout body=showPanel("便签",null,true);LinearLayout outer=(LinearLayout)body.getParent();
+        outer.setBackground(Ui.bg(Ui.SURFACE,26,this));outer.setElevation(dp(18));Ui.pad(outer,18,16,18,16);
+        LinearLayout header=(LinearLayout)outer.getChildAt(0);header.removeAllViews();
+        FrameLayout badge=new FrameLayout(this);badge.setBackground(Ui.bg(Ui.PALE,14,this));badge.addView(Ui.icon(this,"notes",Ui.GREEN,22),new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));header.addView(badge,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout titles=Ui.column(this);Ui.pad(titles,10,0,0,0);titles.addView(Ui.text(this,"随手记",18,Ui.INK,true));Ui.gap(titles,4);TextView saved=Ui.text(this,"已保存在本机",11,Ui.MUTED,false);titles.addView(saved);header.addView(titles,new LinearLayout.LayoutParams(0,-2,1));header.addView(Ui.tool(this,"close","关闭便签",this::closeToolPanels),new LinearLayout.LayoutParams(dp(40),dp(40)));
+        EditText e=editor("写点什么…",1);e.setContentDescription("便签内容");e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);e.setSingleLine(false);e.setLineSpacing(dp(4),1);Ui.textSize(e,15);
+        android.graphics.drawable.GradientDrawable paper=Ui.bg(Ui.dark?0xFF18251E:0xFFF6F8F2,18,this);paper.setStroke(Math.max(1,dp(.7f)),Ui.LINE);e.setBackground(paper);Ui.pad(e,14,14,14,14);
+        e.setText(Prefs.of(this).getString("note",""));e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100000)});
+        body.addView(e,new LinearLayout.LayoutParams(-1,Math.min(dp(186),Math.round(screenHeight()*.25f))));Ui.gap(body,10);
+        LinearLayout footer=Ui.row(this);TextView count=Ui.text(this,"",11,Ui.MUTED,false);footer.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+        TextView clear=Ui.text(this,"清空",12,Ui.MUTED,true);Ui.pad(clear,12,10,12,10);clear.setContentDescription("清空便签");clear.setFocusable(true);clear.setBackground(Ui.ripple(this,0,12));footer.addView(clear,new LinearLayout.LayoutParams(-2,dp(44)));
+        TextView copy=Ui.button(this,"复制",true,()->copy(e.getText().toString()));copy.setContentDescription("复制便签");LinearLayout.LayoutParams copyAt=new LinearLayout.LayoutParams(dp(96),dp(44));copyAt.leftMargin=dp(8);footer.addView(copy,copyAt);body.addView(footer);
+        Runnable update=()->{boolean empty=e.length()==0;count.setText(e.length()+" 字");clear.setEnabled(!empty);clear.setAlpha(empty?.4f:1f);copy.setEnabled(!empty);copy.setAlpha(empty?.45f:1f);};
+        clear.setOnClickListener(v->{e.setText("");toast("便签已清空");});
+        e.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int count,int after){}public void onTextChanged(CharSequence s,int st,int before,int count){Prefs.of(FloatService.this).edit().putString("note",s.toString()).apply();saved.setText("已保存在本机");update.run();}public void afterTextChanged(Editable s){}});update.run();
     }
     private void copy(String text){
         if(text.isEmpty()){toast("还没有内容");return;}

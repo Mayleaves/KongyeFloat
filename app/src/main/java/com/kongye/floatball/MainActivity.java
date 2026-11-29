@@ -161,10 +161,7 @@ public class MainActivity extends Activity {
         tools.addView(new HomeToolGrid(this,ids,id->tool(id,HomeTools.label(id)),order->HomeTools.save(this,order)),new LinearLayout.LayoutParams(-1,-2));
         if(ids.isEmpty())tools.addView(textButton("添加工具",this::manageHomeTools));content.addView(tools);
     }
-    private void manageHomeTools(){
-        java.util.ArrayList<String> current=HomeTools.load(this);String[] ids=HomeTools.AVAILABLE,names=new String[ids.length];boolean[] checked=new boolean[ids.length];for(int i=0;i<ids.length;i++){names[i]=HomeTools.label(ids[i]);checked[i]=current.contains(ids[i]);}
-        new UiDialog(this).setTitle("首页工具").setMultiChoiceItems(names,checked,(dialog,index,on)->checked[index]=on).setPositiveButton("确定",(dialog,which)->{java.util.ArrayList<String> result=new java.util.ArrayList<>();for(String id:current)for(int i=0;i<ids.length;i++)if(ids[i].equals(id)&&checked[i])result.add(id);for(int i=0;i<ids.length;i++)if(checked[i]&&!result.contains(ids[i]))result.add(ids[i]);HomeTools.save(this,result);render();}).setNegativeButton("取消",null).setNeutralButton("恢复默认",(dialog,which)->{HomeTools.save(this,java.util.Arrays.asList(HomeTools.DEFAULT));render();}).show();
-    }
+    private void manageHomeTools(){HomeToolsDialog.show(this,this::render);}
     private View tool(String id,String name){
         LinearLayout tile=Ui.column(this);tile.setGravity(Gravity.CENTER_HORIZONTAL);Ui.pad(tile,0,10,0,10);tile.setContentDescription(name);tile.setFocusable(true);tile.setOnClickListener(v->{if("password_fill".equals(id)){if(!Settings.canDrawOverlays(this)||AssistService.instance==null){startActivity(PasswordHelpActivity.intent(this,PasswordTarget.Problem.NONE));return;}moveTaskToBack(true);handler.postDelayed(()->startBall(id),320);}else startBall(id);});
         FrameLayout box=new FrameLayout(this);box.setBackground(Ui.bg(Ui.PALE,16,this));box.addView(Ui.icon(this,id,Ui.GREEN,24),new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER));tile.addView(box,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -184,7 +181,7 @@ public class MainActivity extends Activity {
         String[] icons={"gesture_tap","gesture_double","gesture_hold","up","down"};
         for(int i=0;i<GESTURES.length;i++){
             String key=GESTURES[i],name=GESTURE_NAMES[i];
-            LinearLayout row=item(card,name,null,()->{String[] actions=Prefs.gestureActions();new UiDialog(this).setTitle(name).setItems(gestureChoices(),(d,which)->{if(actions[which].equals("pick_app")){pickGestureApp(key);return;}Prefs.of(this).edit().putString("gesture_"+key,actions[which]).apply();render();}).show();});
+            LinearLayout row=item(card,name,null,()->chooseGestureAction(key,name));
             gestureBadge(row,icons[i]);
             value(row,Prefs.label(this,Prefs.action(this,key)),Ui.MUTED);chevron(row);
         }
@@ -388,7 +385,9 @@ public class MainActivity extends Activity {
         }
     }
     private void gestureBadge(LinearLayout row,String icon){FrameLayout badge=new FrameLayout(this);badge.setBackground(Ui.bg(Ui.PALE,11,this));badge.addView(Ui.icon(this,icon,Ui.GREEN,18),new FrameLayout.LayoutParams(dp(18),dp(18),Gravity.CENTER));LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(dp(32),dp(32));at.rightMargin=dp(12);row.addView(badge,0,at);}
-    private String[] gestureChoices(){String[] ids=Prefs.gestureActions(),choices=new String[ids.length];for(int i=0;i<ids.length;i++)choices[i]=Prefs.label(ids[i]);return choices;}
+    private void chooseGestureAction(String key,String name){
+        GestureActionDialog.show(this,key,name,action->{if(action.equals("pick_app")){pickGestureApp(key);return;}Prefs.of(this).edit().putString("gesture_"+key,action).apply();render();});
+    }
     private void pickGestureApp(String key){java.util.List<AppCatalog.Entry> entries=AppCatalog.all(this);String[] names=entries.stream().map(entry->entry.label).toArray(String[]::new);new UiDialog(this).setTitle("选择要打开的软件").setItems(names,(dialog,index)->{Prefs.of(this).edit().putString("gesture_"+key,"app:"+entries.get(index).pkg).apply();render();}).setNegativeButton("取消",null).show();}
     private void pickThemeTime(String key,int fallback){int current=Prefs.of(this).getInt(key,fallback);new TimePickerDialog(this,(view,hour,minute)->{Prefs.of(this).edit().putInt(key,hour*60+minute).apply();refreshBall();render();},current/60,current%60,true).show();}
     private void chooseArt(){try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),71);}catch(ActivityNotFoundException e){Feedback.show(this,"没有可用的系统图片选择器");}}

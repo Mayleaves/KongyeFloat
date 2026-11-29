@@ -52,6 +52,16 @@ public class ComicImageCheckReceiver extends BroadcastReceiver {
     }
     private static void control(Context c,Intent intent,String command){
         JSONObject report=new JSONObject();try{
+            if(command.equals("gesture-preview")){
+                var field=MainActivity.class.getDeclaredField("visible");field.setAccessible(true);Object page=((java.lang.ref.WeakReference<?>)field.get(null)).get();if(page==null)throw new IllegalStateException("Main page not visible");
+                var open=MainActivity.class.getDeclaredMethod("chooseGestureAction",String.class,String.class);open.setAccessible(true);open.invoke(page,"tap","单击");return;
+            }
+            if(command.equals("home-tools-preview")){
+                if(FloatService.instance!=null){var close=FloatService.class.getDeclaredMethod("closeToolPanels");close.setAccessible(true);close.invoke(FloatService.instance);}
+                var field=MainActivity.class.getDeclaredField("visible");field.setAccessible(true);Object page=((java.lang.ref.WeakReference<?>)field.get(null)).get();
+                if(page==null)throw new IllegalStateException("Main page not visible");var open=MainActivity.class.getDeclaredMethod("manageHomeTools");open.setAccessible(true);open.invoke(page);return;
+            }
+            if(command.equals("close-tools-preview")&&FloatService.instance!=null){var close=FloatService.class.getDeclaredMethod("closeToolPanels");close.setAccessible(true);close.invoke(FloatService.instance);return;}
             if(command.equals("ad-reset-check")){AdSkipController.debugClicks=0;AdSkipController.debugPackage="";AdSkipController.debugLabel="";AdSkipController.debugCandidate="";}
             if(command.equals("layout-checks")){ComicLayoutChecks.render(c);return;}
             if(command.equals("api-checks")){report=ComicApiChecks.run();Files.writeString(new File(c.getExternalFilesDir("comic-check"),"api-checks.json").toPath(),report.toString(2));return;}
