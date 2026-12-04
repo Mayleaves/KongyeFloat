@@ -19,7 +19,8 @@ import android.widget.*;
 
 /** Distinguishes system authorization from the asynchronous service connection. */
 final class AccessibilityAccess {
-    enum State { OFF, SYSTEM_OFF, WAITING, CONNECTED }
+    enum State { OFF, SYSTEM_OFF, WAITING, DISCONNECTED, CONNECTED }
+    private static final AccessibilityConnectionWait connectionWait = new AccessibilityConnectionWait();
     private static final Handler main=new Handler(Looper.getMainLooper());
     private record ReturnTarget(int taskId,Intent intent,long started){}
     private static ReturnTarget pendingReturn;
@@ -34,6 +35,7 @@ final class AccessibilityAccess {
     static void returnedTo(Activity activity){if(pendingReturn!=null&&pendingReturn.taskId==activity.getTaskId())pendingReturn=null;}
 
     static void connected(AssistService service){
+        connectionWait.disconnected(true, SystemClock.elapsedRealtime());
         ReturnTarget target=pendingReturn;
         if(target==null)return;
         main.postDelayed(()->returnToOrigin(service,target,0),300);
@@ -75,11 +77,38 @@ final class AccessibilityAccess {
     private static boolean settingsPackage(String pkg){return pkg!=null&&(pkg.contains("settings")||pkg.contains("safecenter")||pkg.contains("securitycenter"));}
 
     static State state(Context context) {
-        if (AssistService.instance != null) return State.CONNECTED;
         String enabled = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (!contains(enabled, new ComponentName(context, AssistService.class))) return State.OFF;
-        return Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 0
-                ? State.SYSTEM_OFF : State.WAITING;
+        if (!contains(enabled, new ComponentName(context, AssistService.class))) {
+            connectionWait.reset(); return State.OFF;
+        }
+        if (Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 0) {
+            connectionWait.reset(); return State.SYSTEM_OFF;
+        }
+        boolean connected = AssistService.instance != null;
+        boolean disconnected = connectionWait.disconnected(connected, SystemClock.elapsedRealtime());
+        return connected ? State.CONNECTED : disconnected ? State.DISCONNECTED : State.WAITING;
+    }
+
+    /** The details action is optional on vendor ROMs; always retain the public settings fallback. */
+    static void openServiceSettings(Activity activity) {
+        Intent details = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                .putExtra("android.intent.extra.COMPONENT_NAME", new ComponentName(activity, AssistService.class));
+        try { launchSettingsOrThrow(activity, details); }
+        catch (ActivityNotFoundException | SecurityException unavailable) {
+            String ownService = new ComponentName(activity, AssistService.class).flattenToString();
+            android.os.Bundle highlight = new android.os.Bundle();
+            highlight.putString(":settings:fragment_args_key", ownService);
+            launchSettings(activity, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .putExtra(":settings:fragment_args_key", ownService)
+                    .putExtra(":settings:show_fragment_args", highlight));
+        }
+    }
+
+    private static void launchSettingsOrThrow(Activity activity, Intent intent) {
+        boolean awaiting = state(activity) != State.CONNECTED;
+        if (awaiting) pendingReturn = new ReturnTarget(activity.getTaskId(),
+                new Intent(activity.getIntent()).setComponent(activity.getComponentName()), SystemClock.elapsedRealtime());
+        activity.startActivity(intent);
     }
 
     static boolean contains(String enabled, ComponentName ownService) {
@@ -105,6 +134,7 @@ final class AccessibilityAccess {
             case OFF -> "开启无障碍";
             case SYSTEM_OFF -> "系统无障碍已关闭";
             case WAITING -> "无障碍尚未连接";
+            case DISCONNECTED -> "无障碍连接已中断";
             case CONNECTED -> "无障碍已连接";
         };
         TextView heading = Ui.text(activity, title, 18, Ui.INK, true);
@@ -116,20 +146,24 @@ final class AccessibilityAccess {
         String message = switch (state) {
             case OFF -> "请开启「#空叶悬浮球」。";
             case SYSTEM_OFF -> "请在系统设置中重新开启「#空叶悬浮球」。";
-            case WAITING -> "若持续未连接，请关闭后重新开启。";
+            case WAITING -> "正在等待系统连接。";
+            case DISCONNECTED -> "开关仍开启，但服务已断开。请关闭后重新开启。";
             case CONNECTED -> xiaomi ? "后台容易断开时，可将省电策略设为「无限制」。"
                     : "后台容易断开时，可在应用信息中调整电池设置。";
         };
         body.addView(Ui.text(activity, message, 13, Ui.MUTED, false));
         Ui.gap(body, 20);
-        body.addView(Ui.button(activity, "前往无障碍设置", true, () -> {
+        body.addView(Ui.button(activity, state == State.DISCONNECTED ? "恢复连接" : "前往无障碍设置", true, () -> {
             dialog.dismiss();
-            launchSettings(activity, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            openServiceSettings(activity);
         }), new LinearLayout.LayoutParams(-1, Ui.dp(activity, 46)));
         Ui.gap(body,6);
         addLink(body, xiaomi ? "省电设置  ›" : "后台运行设置  ›", () -> {
             if (openBatterySettings(activity, xiaomi)) dialog.dismiss();
         });
+        if (state == State.DISCONNECTED) body.addView(Ui.text(activity,
+                isBrand("OnePlus") ? "反复断开：耗电管理 → 完全允许后台行为"
+                        : xiaomi ? "反复断开：省电策略 → 无限制" : "反复断开：在电池设置中允许后台运行", 12, Ui.MUTED, false));
         if (state == State.OFF || state == State.SYSTEM_OFF) {
             addLink(body, "开关置灰？", () -> new AlertDialog.Builder(activity)
                     .setTitle("开关置灰？")

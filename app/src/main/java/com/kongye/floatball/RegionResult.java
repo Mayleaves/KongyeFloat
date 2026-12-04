@@ -157,7 +157,7 @@ final class RegionResult {
     private void copyImage(){
         if(saving)return;
         saving=true;
-        toast("正在复制图片…");
+        Feedback.progress(context,"正在复制图片…");
         Bitmap target=image;
         worker.execute(()->{
             android.net.Uri uri=null;
@@ -179,7 +179,7 @@ final class RegionResult {
     private void save(boolean share){
         if(saving)return;
         saving=true;
-        toast(share?"正在准备分享…":"正在保存图片…");
+        Feedback.progress(context,share?"正在准备分享…":"正在保存图片…");
         Bitmap target=image;
         worker.execute(()->{
             String message;
@@ -196,6 +196,7 @@ final class RegionResult {
                 if(response!=null)toast(response);
                 if(saved==null)return;
                 if(share){
+                    Feedback.clear();
                     Intent intent=new Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,saved).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     intent.setClipData(ClipData.newRawUri("空叶截图",saved));
                     close();

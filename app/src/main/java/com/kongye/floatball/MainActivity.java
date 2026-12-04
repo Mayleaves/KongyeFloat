@@ -35,6 +35,18 @@ public class MainActivity extends Activity {
     private int tab=0, renderedTab=-1;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private boolean renderedDark,renderedRunning,skipFileResume;
+    private AccessibilityAccess.State lastAccessibilityState;
+    private final Runnable accessibilityTicker = new Runnable() {
+        @Override public void run() {
+            if (visible.get() != MainActivity.this) return;
+            AccessibilityAccess.State current = AccessibilityAccess.state(MainActivity.this);
+            if (current != lastAccessibilityState) {
+                lastAccessibilityState = current;
+                if (tab == 0 && intro == null) render();
+            }
+            handler.postDelayed(this, 1000);
+        }
+    };
     private final Runnable themeTicker=new Runnable(){public void run(){if(ThemePolicy.isDark(MainActivity.this)!=renderedDark)render();handler.postDelayed(this,60000-System.currentTimeMillis()%60000);}};
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);UpdateCacheCleanup.schedule(this);updateCheck=getLastNonConfigurationInstance() instanceof UpdateCheckSession retained?retained:new UpdateCheckSession();QuickActions.migrate(this);BallSettings.migrate(this);AppCatalog.prefetch(this);
@@ -71,8 +83,8 @@ public class MainActivity extends Activity {
     static void runningChanged(){MainActivity page=visible.get();if(page!=null)page.handler.post(page::animateRunningState);}
     static void accessibilityChanged(){MainActivity page=visible.get();if(page!=null)page.handler.post(()->{if(visible.get()==page&&page.tab==0&&page.intro==null)page.render();});}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);out.putInt("tab",tab);}
-    @Override protected void onResume(){super.onResume();AccessibilityAccess.returnedTo(this);updateRecentsVisibility(Prefs.of(this).getBoolean(HIDE_FROM_RECENTS,true));UpdateRestoreReceiver.resumeIfEnabled(this);handler.postDelayed(()->{if(visible.get()==this)UpdateRestoreReceiver.resumeIfEnabled(this);},350);AppMotion.resume(this);if(!gestureEntrance){motionContent().setTranslationY(0);motionContent().setAlpha(1);motionContent().setScaleX(1);motionContent().setScaleY(1);}visible=new java.lang.ref.WeakReference<>(this);boolean keep=(intro!=null||gestureEntrance)||(skipFileResume&&renderedDark==ThemePolicy.isDark(this)&&renderedRunning==FloatService.running);skipFileResume=false;if(!keep)render();animateGestureEntrance();updateCheck.attach((result,error)->{if(isFinishing()||isDestroyed())return;if(result!=null)Prefs.of(this).edit().putString("update_latest_version",result.latest).apply();updateCheckingVisual();if(!updateCheck.automatic)startActivity(UpdateActivity.checkedIntent(this,result,error));});handler.removeCallbacks(themeTicker);handler.postDelayed(themeTicker,60000-System.currentTimeMillis()%60000);}
-    @Override protected void onPause(){finishBallResize();AppMotion.pause(this);updateCheck.detach();if(visible.get()==this)visible.clear();handler.removeCallbacks(themeTicker);super.onPause();}
+    @Override protected void onResume(){super.onResume();AccessibilityAccess.returnedTo(this);lastAccessibilityState=AccessibilityAccess.state(this);handler.removeCallbacks(accessibilityTicker);handler.postDelayed(accessibilityTicker,1000);updateRecentsVisibility(Prefs.of(this).getBoolean(HIDE_FROM_RECENTS,true));UpdateRestoreReceiver.resumeIfEnabled(this);handler.postDelayed(()->{if(visible.get()==this)UpdateRestoreReceiver.resumeIfEnabled(this);},350);AppMotion.resume(this);if(!gestureEntrance){motionContent().setTranslationY(0);motionContent().setAlpha(1);motionContent().setScaleX(1);motionContent().setScaleY(1);}visible=new java.lang.ref.WeakReference<>(this);boolean keep=(intro!=null||gestureEntrance)||(skipFileResume&&renderedDark==ThemePolicy.isDark(this)&&renderedRunning==FloatService.running);skipFileResume=false;if(!keep)render();animateGestureEntrance();updateCheck.attach((result,error)->{if(isFinishing()||isDestroyed())return;if(result!=null)Prefs.of(this).edit().putString("update_latest_version",result.latest).apply();updateCheckingVisual();if(!updateCheck.automatic)startActivity(UpdateActivity.checkedIntent(this,result,error));});handler.removeCallbacks(themeTicker);handler.postDelayed(themeTicker,60000-System.currentTimeMillis()%60000);}
+    @Override protected void onPause(){finishBallResize();AppMotion.pause(this);updateCheck.detach();if(visible.get()==this)visible.clear();handler.removeCallbacks(themeTicker);handler.removeCallbacks(accessibilityTicker);super.onPause();}
 
     private void finishBallResize() {
         FloatService service = FloatService.instance;

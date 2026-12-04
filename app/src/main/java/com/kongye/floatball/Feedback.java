@@ -15,9 +15,13 @@ final class Feedback {
         show(context,message,null);
     }
     static void success(Context context,String message){show(context,message,true);}
+    static void progress(Context context,String message){show(context,message,false,true);}
     private static void show(Context context,String message,Boolean successOverride){
+        show(context,message,successOverride,false);
+    }
+    private static void show(Context context,String message,Boolean successOverride,boolean progress){
         Context app=context.getApplicationContext();
-        if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->show(app,message,successOverride));return;}
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->show(app,message,successOverride,progress));return;}
         clear();
         windows=OverlayWindows.get(app);
         android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
@@ -42,8 +46,14 @@ final class Feedback {
         boolean success=message.contains("已复制")||message.contains("已保存")||message.contains("已追加")||message.contains("已清空")||message.contains("已填入")||message.contains("已生成")||message.contains("已重置")||message.equals("识别完成")||message.equals("翻译完成");
         if(successOverride!=null)success=successOverride;
         if((app.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0)Prefs.of(app).edit().putBoolean("qa_feedback_success",success).apply();
-        badge.setBackground(Ui.bg(success?0xFF85A867:0xFFF6C945,12,app));
-        badge.addView(new StatusGlyph(app,success),new FrameLayout.LayoutParams(Ui.dp(app,14),Ui.dp(app,14),Gravity.CENTER));
+        badge.setBackground(Ui.bg(progress?0xFFDDEBD6:success?0xFF85A867:0xFFF6C945,12,app));
+        if(progress){
+            ProgressBar spinner=new ProgressBar(app);
+            spinner.setIndeterminate(true);
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFF28563E));
+            spinner.setPadding(0,0,0,0);
+            badge.addView(spinner,new FrameLayout.LayoutParams(Ui.dp(app,14),Ui.dp(app,14),Gravity.CENTER));
+        }else badge.addView(new StatusGlyph(app,success),new FrameLayout.LayoutParams(Ui.dp(app,14),Ui.dp(app,14),Gravity.CENTER));
         capsule.addView(badge,new LinearLayout.LayoutParams(Ui.dp(app,24),Ui.dp(app,24)));
         TextView text=Ui.text(app,message,13.5f,0xFFF4F8F2,true);
         text.setLetterSpacing(.015f);
@@ -70,7 +80,7 @@ final class Feedback {
             root.setScaleY(animated?.88f:1);
             root.setTranslationY(animated?-Ui.dp(app,18):0);
             root.animate().alpha(1).translationY(0).scaleX(1).scaleY(1).setDuration(animated?360:0).setInterpolator(new android.view.animation.OvershootInterpolator(.7f)).start();
-            if(animated&&!success){
+            if(animated&&!success&&!progress){
                 android.animation.ObjectAnimator shake=android.animation.ObjectAnimator.ofPropertyValuesHolder(capsule,
                         android.animation.PropertyValuesHolder.ofFloat(View.TRANSLATION_X,0,-Ui.dp(app,6),Ui.dp(app,6),-Ui.dp(app,3),Ui.dp(app,2),0),
                         android.animation.PropertyValuesHolder.ofFloat(View.ROTATION,0,-1,1,0,0,0));

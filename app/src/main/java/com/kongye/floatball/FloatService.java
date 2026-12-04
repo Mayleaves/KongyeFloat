@@ -502,6 +502,7 @@ public class FloatService extends Service {
     void perform(String action){
         if(action==null||!running||captureInFlight)return;action=Prefs.canonicalAction(action);if("none".equals(action))return;
         int vaultRequest=++vaultStartGeneration;if(passwordFill!=null)passwordFill.cancel();
+        boolean recordingKeyboard=(action.equals("record")||action.equals("gif_record"))&&RecordingLaunch.keyboardVisible();
         if(captures!=null&&captures.isActive()&&!captures.allowsBall()){toast("请先完成或取消当前截图");return;}
         if("quick".equals(action)){if(touch==null||!touch.pressed)return;closeToolPanels();int[] center=ballCenter();if(center!=null)quickDock.show(center[0],center[1]);return;}
         if((subtitles.isActive()||comicActive())&&java.util.Set.of("region","longshot","auto_longshot","screenshot","record","gif_record").contains(action)){toast("请先关闭字幕翻译");return;}
@@ -523,7 +524,7 @@ public class FloatService extends Service {
             case "auto_longshot" -> captures.startAutomatic();
             case "region" -> captures.start(false);
             case "longshot" -> captures.start(true);
-            case "record", "gif_record" -> launch(new Intent(this,ScreenRecordingActivity.class).putExtra("gif",action.equals("gif_record")));
+            case "record", "gif_record" -> {Intent request=new Intent(this,ScreenRecordingActivity.class).putExtra("gif",action.equals("gif_record"));RecordingLaunch.open(recordingKeyboard,()->{if(instance==this&&running&&!stopping&&vaultRequest==vaultStartGeneration)launch(request);});}
             case "record_stop" -> {if(ScreenRecordingService.running)startService(new Intent(this,ScreenRecordingService.class).setAction(ScreenRecordingService.STOP));else toast("当前没有正在进行的录屏");}
             case "files" -> FilePickerActivity.open(this);
             case "settings" -> {if(!MainActivity.hideIfVisible())try{AppMotion.open(this);}catch(RuntimeException e){toast("无法打开，请在主界面重试");}}
