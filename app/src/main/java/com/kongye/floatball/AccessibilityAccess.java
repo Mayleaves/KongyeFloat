@@ -156,7 +156,7 @@ final class AccessibilityAccess {
         body.addView(Ui.button(activity, state == State.DISCONNECTED ? "恢复连接" : "前往无障碍设置", true, () -> {
             dialog.dismiss();
             openServiceSettings(activity);
-        }), new LinearLayout.LayoutParams(-1, Ui.dp(activity, 46)));
+        }), new LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT));
         Ui.gap(body,6);
         addLink(body, xiaomi ? "省电设置  ›" : "后台运行设置  ›", () -> {
             if (openBatterySettings(activity, xiaomi)) dialog.dismiss();

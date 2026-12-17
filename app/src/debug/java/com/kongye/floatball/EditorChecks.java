@@ -13,8 +13,55 @@ final class EditorChecks {
     static int red(Bitmap b){int n=0;for(int y=0;y<b.getHeight();y++)for(int x=0;x<b.getWidth();x++)if(b.getPixel(x,y)==Color.RED)n++;return n;}
     static void touch(View v,int action,float x,float y){long now=SystemClock.uptimeMillis();MotionEvent e=MotionEvent.obtain(now,now,action,x,y,0);v.onTouchEvent(e);e.recycle();}
     static void stroke(ImageEditView v,String tool,float x,float y,float ex,float ey){v.tool(tool);touch(v,MotionEvent.ACTION_DOWN,x,y);touch(v,MotionEvent.ACTION_MOVE,ex,ey);touch(v,MotionEvent.ACTION_UP,ex,ey);}
+    static void drag(ImageEditView view,float x,float y,float endX,float endY,int last) {
+        long now=SystemClock.uptimeMillis();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,last}){
+            boolean start=action==MotionEvent.ACTION_DOWN;
+            MotionEvent event=MotionEvent.obtain(now,now,action,start?x:endX,start?y:endY,0);
+            view.dispatchTouchEvent(event);
+            event.recycle();
+        }
+    }
+
+    static void arrowChecks(ImageEditView view, Bitmap source) {
+        view.reset();
+        view.color(Color.RED);
+        view.width(4);
+        stroke(view,"arrow",100,240,380,240);
+        view.measure(View.MeasureSpec.makeMeasureSpec(480,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY));
+        view.layout(0,0,480,320);
+        drag(view,380,240,100,40,MotionEvent.ACTION_UP);
+        Bitmap output=view.render();
+        check(output.getPixel(25,35)==Color.RED && output.getPixel(25,59)==Color.RED,"tip rotates around fixed tail");
+        check(output.getPixel(75,60)==source.getPixel(75,60),"old shaft cleared");
+        check(output.getPixel(25,10)==Color.RED,"endpoint rings excluded from export");
+        long rotated=hash(output);
+        output.recycle();
+        drag(view,100,240,360,40,MotionEvent.ACTION_CANCEL);
+        output=view.render();
+        check(hash(output)==rotated,"cancel restores arrow");
+        output.recycle();
+        drag(view,100,240,360,40,MotionEvent.ACTION_UP);
+        output=view.render();
+        check(output.getPixel(60,10)==Color.RED && output.getPixel(25,10)==Color.RED,"tail rotates around fixed tip");
+        output.recycle();
+        drag(view,230,40,230,160,MotionEvent.ACTION_UP);
+        output=view.render();
+        check(output.getPixel(60,40)==Color.RED && output.getPixel(60,10)==source.getPixel(60,10),"shaft translates both ends");
+        output.recycle();
+        drag(view,100,160,440,160,MotionEvent.ACTION_UP);
+        output=view.render();
+        check(output.getPixel(100,40)==Color.RED && output.getPixel(60,40)==source.getPixel(60,40),"tip crosses tail to reverse direction");
+        check(view.marks().equals("arrow,"),"endpoint drags leave exactly one arrow");
+        output.recycle();
+        view.undo();
+        output=view.render();
+        check(hash(output)==hash(source),"undo removes adjusted arrow");
+        output.recycle();
+        view.reset();
+    }
     static void run(Context c){count=0;Bitmap source=Bitmap.createBitmap(120,80,Bitmap.Config.ARGB_8888);for(int y=0;y<80;y++)for(int x=0;x<120;x++)source.setPixel(x,y,Color.rgb(x*2,y*3,(x+y)%256));ImageEditView view=new ImageEditView(c,source);view.measure(View.MeasureSpec.makeMeasureSpec(480,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY));view.layout(0,0,480,320);String failure="";
-        try{long base=hash(source);view.mirror(false);Bitmap b=view.render();check(b.getPixel(0,0)==source.getPixel(119,0),"horizontal mirror pixels");b.recycle();view.reset();view.mirror(true);b=view.render();check(b.getPixel(0,0)==source.getPixel(0,79),"vertical mirror pixels");b.recycle();view.reset();view.rotate();b=view.render();check(b.getWidth()==80&&b.getHeight()==120,"rotation swaps dimensions");check(b.getPixel(79,0)==source.getPixel(0,0),"clockwise rotation pixels");b.recycle();view.reset();
+        try{arrowChecks(view,source);long base=hash(source);view.mirror(false);Bitmap b=view.render();check(b.getPixel(0,0)==source.getPixel(119,0),"horizontal mirror pixels");b.recycle();view.reset();view.mirror(true);b=view.render();check(b.getPixel(0,0)==source.getPixel(0,79),"vertical mirror pixels");b.recycle();view.reset();view.rotate();b=view.render();check(b.getWidth()==80&&b.getHeight()==120,"rotation swaps dimensions");check(b.getPixel(79,0)==source.getPixel(0,0),"clockwise rotation pixels");b.recycle();view.reset();
             for(String tool:new String[]{"pen","rect","line","arrow","number","mosaic"}){view.color(Color.RED);stroke(view,tool,70,70,370,250);b=view.render();check(hash(b)!=base,tool+" changes rendered pixels");b.recycle();view.undo();b=view.render();check(hash(b)==base,"undo "+tool);b.recycle();view.reset();}
             view.text(20,45,"KY");b=view.render();check(hash(b)!=base,"text paints pixels");b.recycle();view.reset();view.color(Color.RED);view.width(1);stroke(view,"line",50,50,420,260);b=view.render();int thin=red(b);b.recycle();view.reset();view.width(12);stroke(view,"line",50,50,420,260);b=view.render();check(red(b)>thin,"stroke thickness changes coverage");b.recycle();view.reset();stroke(view,"crop",0,160,80,160);b=view.render();check(b.getWidth()==100&&b.getHeight()==80,"crop removes left pixels");b.recycle();view.reset();
                         ResizableCropView mask=new ResizableCropView(c,null,true);mask.setInitial(new Rect(120,180,920,1820),1080,2000);mask.measure(View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(2000,View.MeasureSpec.EXACTLY));mask.layout(0,0,1080,2000);Bitmap overlay=Bitmap.createBitmap(1080,2000,Bitmap.Config.ARGB_8888);mask.draw(new Canvas(overlay));check(Color.alpha(overlay.getPixel(40,40))>150,"outside crop darkens");check(Color.alpha(overlay.getPixel(200,300))==0,"inside crop stays clear");check(Color.alpha(overlay.getPixel(132,192))==0,"live corners have no circular dot");overlay.recycle();

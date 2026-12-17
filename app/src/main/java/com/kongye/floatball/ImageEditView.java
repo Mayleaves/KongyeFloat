@@ -24,6 +24,8 @@ final class ImageEditView extends FrameLayout {
     private boolean moving,hadSelection,hitExisting,resizing,navigating;private float zoom=1,panX,panY,baseScale,lastFocusX,lastFocusY,lastSpan;
     private SpannableStringBuilder inputBuffer;
     private final View deleteControl,resizeControl;
+    private enum ArrowEnd { TAIL, TIP }
+    private ArrowEnd draggedEnd;
 
     ImageEditView(Context c,Bitmap source){
         super(c);original=working=source;crop.set(0,0,source.getWidth(),source.getHeight());
@@ -92,7 +94,82 @@ final class ImageEditView extends FrameLayout {
     private float segmentDistance(float x,float y,float ax,float ay,float bx,float by){float vx=bx-ax,vy=by-ay,den=vx*vx+vy*vy,t=den==0?0:Math.max(0,Math.min(1,((x-ax)*vx+(y-ay)*vy)/den));return (float)Math.hypot(x-ax-t*vx,y-ay-t*vy);}
     private RectF selectionBox(){RectF box=markBounds(selected);float min=dp(36)/scale;if(box.width()<min){float center=box.centerX();box.left=center-min/2;box.right=center+min/2;}if(box.height()<min){float center=box.centerY();box.top=center-min/2;box.bottom=center+min/2;}return box;}
     private void refresh(){positionControls();invalidate();}
-    private void positionControls(){boolean visible=selected!=null&&selectable(selected)&&current==null;deleteControl.setVisibility(visible?VISIBLE:GONE);resizeControl.setVisibility(visible?VISIBLE:GONE);if(!visible||scale<=0)return;RectF box=selectionBox();place(deleteControl,display.left+box.right*scale,display.top+box.top*scale);place(resizeControl,display.left+box.right*scale,display.top+box.bottom*scale);if(resizeControl.getY()-deleteControl.getY()<dp(32)){deleteControl.setY(Math.max(0,resizeControl.getY()-dp(34)));resizeControl.setY(Math.min(getHeight()-dp(30),deleteControl.getY()+dp(34)));}}
+    private boolean arrowSelected() {
+        return selected != null && selected.tool.equals("arrow");
+    }
+
+    private ArrowEnd arrowEndAt(float x, float y) {
+        if (!arrowSelected()) return null;
+        float length = (float)Math.hypot(selected.ex - selected.x, selected.ey - selected.y);
+        // Leave the middle of even a short shaft available for moving the whole arrow.
+        float radius = Math.min(dp(20) / scale, length * .32f);
+        if (Math.hypot(x - selected.ex, y - selected.ey) <= radius) return ArrowEnd.TIP;
+        if (Math.hypot(x - selected.x, y - selected.y) <= radius) return ArrowEnd.TAIL;
+        return null;
+    }
+
+    private void dragSelection(float dx, float dy) {
+        if (draggedEnd == null) {
+            moveMark(selected, gestureOriginal, dx, dy);
+            return;
+        }
+        // Use the initial finger offset so a near hit doesn't snap the point to the finger.
+        boolean tip = draggedEnd == ArrowEnd.TIP;
+        Mark start = gestureOriginal;
+        float x = Math.max(0, Math.min(working.getWidth(), (tip ? start.ex : start.x) + dx));
+        float y = Math.max(0, Math.min(working.getHeight(), (tip ? start.ey : start.y) + dy));
+        if (Math.hypot(x - (tip ? start.x : start.ex), y - (tip ? start.y : start.ey)) < dp(8) / scale) return;
+        if (tip) { selected.ex = x; selected.ey = y; }
+        else { selected.x = x; selected.y = y; }
+    }
+
+    private void drawSelection(Canvas canvas) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setColor(Ui.GREEN);
+        if (arrowSelected()) {
+            float radius = dp(6) / scale;
+            paint.setColor(Color.WHITE);
+            paint.setStrokeWidth(dp(4) / scale);
+            canvas.drawCircle(selected.x, selected.y, radius, paint);
+            canvas.drawCircle(selected.ex, selected.ey, radius, paint);
+            paint.setColor(Ui.GREEN);
+            paint.setStrokeWidth(dp(2) / scale);
+            canvas.drawCircle(selected.x, selected.y, radius, paint);
+            canvas.drawCircle(selected.ex, selected.ey, radius, paint);
+        } else {
+            paint.setStrokeWidth(1 / scale);
+            RectF box = selectionBox();
+            box.inset(-3 / scale, -3 / scale);
+            canvas.drawRect(box, paint);
+        }
+    }
+
+    private void positionArrowControls(RectF box) {
+        // Prefer the side with room for both controls. Keep them clear of the endpoint rings.
+        float left = display.left + box.left * scale, right = display.left + box.right * scale;
+        float size = dp(30), gap = dp(20);
+        float x = right + gap;
+        if (x + size > getWidth() && left >= size + gap) x = left - size - gap;
+        x = Math.max(0, Math.min(getWidth() - size, x));
+        float top = display.top + box.top * scale, bottom = display.top + box.bottom * scale;
+        float y1 = Math.max(0, Math.min(getHeight() - size - dp(34), top - size / 2));
+        float y2 = Math.max(y1 + dp(34), Math.min(getHeight() - size, bottom - size / 2));
+        if (left < size + gap && right + size + gap > getWidth()) {
+            // Full-width arrows leave no side margin. Use the midpoint away from both ends.
+            x = (getWidth() - size) / 2;
+            float mid = (top + bottom) / 2;
+            y1 = Math.max(0, Math.min(getHeight() - size, mid > getHeight() / 2 ? mid - gap - size : mid + gap));
+            y2 = y1;
+            deleteControl.setX(x - dp(18));
+            resizeControl.setX(x + dp(18));
+        } else {
+            deleteControl.setX(x);
+            resizeControl.setX(x);
+        }
+        deleteControl.setY(y1);
+        resizeControl.setY(y2);
+    }
+    private void positionControls(){boolean visible=selected!=null&&selectable(selected)&&current==null;deleteControl.setVisibility(visible?VISIBLE:GONE);resizeControl.setVisibility(visible?VISIBLE:GONE);if(!visible||scale<=0)return;RectF box=selectionBox();if(arrowSelected()){positionArrowControls(box);return;}place(deleteControl,display.left+box.right*scale,display.top+box.top*scale);place(resizeControl,display.left+box.right*scale,display.top+box.bottom*scale);if(resizeControl.getY()-deleteControl.getY()<dp(32)){deleteControl.setY(Math.max(0,resizeControl.getY()-dp(34)));resizeControl.setY(Math.min(getHeight()-dp(30),deleteControl.getY()+dp(34)));}}
     private void place(View control,float x,float y){float size=dp(30);control.setX(Math.max(0,Math.min(getWidth()-size,x+dp(3))));control.setY(Math.max(0,Math.min(getHeight()-size,y-size/2)));}
     RectF selectedBounds(){if(selected==null)return null;RectF box=markBounds(selected);return new RectF(display.left+box.left*scale,display.top+box.top*scale,display.left+box.right*scale,display.top+box.bottom*scale);}
     boolean selectionVisible(){return selected!=null;}
@@ -104,10 +181,13 @@ final class ImageEditView extends FrameLayout {
     private RectF rect(Mark m){return new RectF(Math.min(m.x,m.ex),Math.min(m.y,m.ey),Math.max(m.x,m.ex),Math.max(m.y,m.ey));}
     private void drawDocument(Canvas c,Mark omit){c.drawBitmap(working,0,0,null);for(Mark mark:marks)if(mark!=omit)drawMark(c,mark);}
     private void pixelate(Mark m){RectF r=rect(m);if(r.width()<1||r.height()<1){marks.remove(m);return;}Bitmap tile=Bitmap.createBitmap(Math.max(1,(int)r.width()/18),Math.max(1,(int)r.height()/18),Bitmap.Config.ARGB_8888);Canvas c=new Canvas(tile);c.scale(tile.getWidth()/r.width(),tile.getHeight()/r.height());c.translate(-r.left,-r.top);drawDocument(c,m);m.pixels=tile;}
-    @Override protected void onDraw(Canvas c){super.onDraw(c);if(working.isRecycled()||scale<=0)return;c.save();c.translate(display.left,display.top);c.scale(scale,scale);drawDocument(c,null);if(selected!=null&&current==null){paint.setStyle(Paint.Style.STROKE);paint.setColor(Ui.GREEN);paint.setStrokeWidth(1/scale);RectF box=selectionBox();box.inset(-3/scale,-3/scale);c.drawRect(box,paint);}if(tool.equals("crop")){paint.setStyle(Paint.Style.FILL);paint.setColor(0x99000000);c.drawRect(0,0,working.getWidth(),crop.top,paint);c.drawRect(0,crop.bottom,working.getWidth(),working.getHeight(),paint);c.drawRect(0,crop.top,crop.left,crop.bottom,paint);c.drawRect(crop.right,crop.top,working.getWidth(),crop.bottom,paint);paint.setStyle(Paint.Style.STROKE);paint.setColor(Ui.GREEN);paint.setStrokeWidth(2/scale);c.drawRect(crop,paint);}c.restore();}
+    @Override protected void onDraw(Canvas c){super.onDraw(c);if(working.isRecycled()||scale<=0)return;c.save();c.translate(display.left,display.top);c.scale(scale,scale);drawDocument(c,null);if(selected!=null&&current==null)drawSelection(c);if(tool.equals("crop")){paint.setStyle(Paint.Style.FILL);paint.setColor(0x99000000);c.drawRect(0,0,working.getWidth(),crop.top,paint);c.drawRect(0,crop.bottom,working.getWidth(),working.getHeight(),paint);c.drawRect(0,crop.top,crop.left,crop.bottom,paint);c.drawRect(crop.right,crop.top,working.getWidth(),crop.bottom,paint);paint.setStyle(Paint.Style.STROKE);paint.setColor(Ui.GREEN);paint.setStrokeWidth(2/scale);c.drawRect(crop,paint);}c.restore();}
     @Override public boolean onTouchEvent(MotionEvent e){if(scale<=0)return false;if(e.getPointerCount()>1||navigating){if(!navigating){navigating=true;cancelDrawingForNavigation();lastFocusX=(e.getX(0)+e.getX(1))/2;lastFocusY=(e.getY(0)+e.getY(1))/2;lastSpan=(float)Math.hypot(e.getX(1)-e.getX(0),e.getY(1)-e.getY(0));}if(e.getPointerCount()>1&&e.getActionMasked()==MotionEvent.ACTION_MOVE){float x=(e.getX(0)+e.getX(1))/2,y=(e.getY(0)+e.getY(1))/2,span=(float)Math.hypot(e.getX(1)-e.getX(0),e.getY(1)-e.getY(0));float docX=(lastFocusX-display.left)/scale,docY=(lastFocusY-display.top)/scale;if(lastSpan>dp(8))zoom=Math.max(1,Math.min(8,zoom*span/lastSpan));float next=baseScale*zoom;panX=x-docX*next-(getWidth()-working.getWidth()*next)/2;panY=y-docY*next-(getHeight()-working.getHeight()*next)/2;lastFocusX=x;lastFocusY=y;lastSpan=span;viewport();}if(e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL){navigating=false;refresh();}return true;}float x=Math.max(0,Math.min(working.getWidth(),(e.getX()-display.left)/scale)),y=Math.max(0,Math.min(working.getHeight(),(e.getY()-display.top)/scale));switch(e.getActionMasked()){
-        case MotionEvent.ACTION_DOWN->{downX=x;downY=y;downRawX=e.getRawX();downRawY=e.getRawY();moving=false;hadSelection=selected!=null;current=null;hitExisting=false;if(tool.equals("crop")){finishText();selected=null;float radius=dp(28)/scale;handle=0;if(Math.abs(x-crop.left)<radius)handle|=CropGeometry.LEFT;else if(Math.abs(x-crop.right)<radius)handle|=CropGeometry.RIGHT;if(Math.abs(y-crop.top)<radius)handle|=CropGeometry.TOP;else if(Math.abs(y-crop.bottom)<radius)handle|=CropGeometry.BOTTOM;cropBefore=new float[]{crop.left,crop.top,crop.right,crop.bottom};}else{Mark found=hit(x,y);if(found!=selected)finishInput();discardEmptyText();selected=found;hitExisting=found!=null;gestureOriginal=found==null?null:found.copy();}refresh();return true;}
-        case MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP->{x=Math.max(0,Math.min(working.getWidth(),downX+(e.getRawX()-downRawX)/scale));y=Math.max(0,Math.min(working.getHeight(),downY+(e.getRawY()-downRawY)/scale));moving|=Math.hypot(x-downX,y-downY)>dp(3)/scale;if(tool.equals("crop")){float[] r=CropGeometry.adjust(cropBefore,handle,x-downX,y-downY,working.getWidth(),working.getHeight(),Math.min(32,Math.min(working.getWidth(),working.getHeight())));crop.set(r[0],r[1],r[2],r[3]);}else if(hitExisting){if(moving){finishInput();moveMark(selected,gestureOriginal,x-downX,y-downY);}}else if(!tool.equals("text")&&(moving||(!hadSelection&&e.getActionMasked()==MotionEvent.ACTION_UP))){if(current==null){current=mark(tool,downX,downY);if(tool.equals("pen")||tool.equals("highlight")){current.path=new Path();current.path.moveTo(downX,downY);current.path.lineTo(downX+.1f,downY+.1f);}if(tool.equals("number")){int n=numberBase+1;for(Mark m:marks)if(m.tool.equals("number"))n=Math.max(n,m.number+1);current.number=n;}marks.add(current);}current.ex=x;current.ey=y;if(current.path!=null)current.path.lineTo(x,y);}
+        case MotionEvent.ACTION_DOWN->{downX=x;downY=y;downRawX=e.getRawX();downRawY=e.getRawY();moving=false;hadSelection=selected!=null;current=null;hitExisting=false;if(tool.equals("crop")){finishText();selected=null;float radius=dp(28)/scale;handle=0;if(Math.abs(x-crop.left)<radius)handle|=CropGeometry.LEFT;else if(Math.abs(x-crop.right)<radius)handle|=CropGeometry.RIGHT;if(Math.abs(y-crop.top)<radius)handle|=CropGeometry.TOP;else if(Math.abs(y-crop.bottom)<radius)handle|=CropGeometry.BOTTOM;cropBefore=new float[]{crop.left,crop.top,crop.right,crop.bottom};}else{
+                draggedEnd=arrowEndAt((e.getX()-display.left)/scale,(e.getY()-display.top)/scale);
+                Mark found=draggedEnd!=null?selected:hit(x,y);
+                if(found!=selected)finishInput();discardEmptyText();selected=found;hitExisting=found!=null;gestureOriginal=found==null?null:found.copy();}refresh();return true;}
+        case MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP->{x=Math.max(0,Math.min(working.getWidth(),downX+(e.getRawX()-downRawX)/scale));y=Math.max(0,Math.min(working.getHeight(),downY+(e.getRawY()-downRawY)/scale));moving|=Math.hypot(x-downX,y-downY)>dp(3)/scale;if(tool.equals("crop")){float[] r=CropGeometry.adjust(cropBefore,handle,x-downX,y-downY,working.getWidth(),working.getHeight(),Math.min(32,Math.min(working.getWidth(),working.getHeight())));crop.set(r[0],r[1],r[2],r[3]);}else if(hitExisting){if(moving){finishInput();dragSelection(x-downX,y-downY);}}else if(!tool.equals("text")&&(moving||(!tool.equals("arrow")&&!hadSelection&&e.getActionMasked()==MotionEvent.ACTION_UP))){if(current==null){current=mark(tool,downX,downY);if(tool.equals("pen")||tool.equals("highlight")){current.path=new Path();current.path.moveTo(downX,downY);current.path.lineTo(downX+.1f,downY+.1f);}if(tool.equals("number")){int n=numberBase+1;for(Mark m:marks)if(m.tool.equals("number"))n=Math.max(n,m.number+1);current.number=n;}marks.add(current);}current.ex=x;current.ey=y;if(current.path!=null)current.path.lineTo(x,y);}
             if(e.getActionMasked()==MotionEvent.ACTION_UP){if(current!=null){if(current.tool.equals("mosaic"))pixelate(current);selected=selectable(current)?current:null;current=null;}else if(tool.equals("text")&&!moving&&!hitExisting&&!hadSelection){selected=mark("text",x,y);selected.text="";marks.add(selected);}if(!moving&&selected!=null&&selected.tool.equals("text")){startInput();}performClick();}refresh();return true;}
         case MotionEvent.ACTION_CANCEL->{if(current!=null){marks.remove(current);recycle(current);current=null;}if(hitExisting&&selected!=null&&gestureOriginal!=null)moveMark(selected,gestureOriginal,0,0);refresh();return true;}
     }return false;}

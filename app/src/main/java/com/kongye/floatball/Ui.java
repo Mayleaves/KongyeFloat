@@ -72,7 +72,7 @@ final class Ui {
     static void gap(LinearLayout v, int h) { v.addView(new View(v.getContext()),new LinearLayout.LayoutParams(1,dp(v.getContext(),h))); }
     static TextView button(Context c, String title, boolean primary, Runnable action) {
         TextView t=text(c,title,14,primary?(dark?0xFF102E21:Color.WHITE):GREEN,true); t.setGravity(Gravity.CENTER);
-        pad(t,16,14,16,14); t.setBackground(ripple(c,primary?GREEN:PALE,16)); t.setOnClickListener(v->action.run());
+        t.setMinHeight(dp(c,48)); pad(t,16,10,16,10); t.setBackground(ripple(c,primary?GREEN:PALE,16)); t.setOnClickListener(v->action.run());
         t.setFocusable(true); return t;
     }
     /** 4.html: white 1.2dp rim, muted outer hairline and broad forest shadow at 12% opacity. */
