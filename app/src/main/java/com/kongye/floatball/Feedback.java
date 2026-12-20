@@ -6,11 +6,13 @@ import android.graphics.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import java.lang.ref.WeakReference;
 
 /** Visible above this app's enhanced overlays; never consumes touches. */
 final class Feedback {
     private static final Handler main=new Handler(Looper.getMainLooper());
-    private static View banner;private static WindowManager windows;
+    private static WeakReference<Banner> current=new WeakReference<>(null);
+    static View banner(){return current.get();}
     static void show(Context context,String message){
         show(context,message,null);
     }
@@ -23,10 +25,9 @@ final class Feedback {
         Context app=context.getApplicationContext();
         if(Looper.myLooper()!=Looper.getMainLooper()){main.post(()->show(app,message,successOverride,progress));return;}
         clear();
-        windows=OverlayWindows.get(app);
+        Banner root=new Banner(app,message);
         android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
-        windows.getDefaultDisplay().getRealMetrics(metrics);
-        FrameLayout root=new FrameLayout(app);
+        root.windows.getDefaultDisplay().getRealMetrics(metrics);
         root.setClipChildren(false);
         root.setClipToPadding(false);
         Ui.pad(root,12,12,12,16);
@@ -70,8 +71,8 @@ final class Feedback {
         p.setTitle("空叶操作反馈");
         if(Build.VERSION.SDK_INT>=30)p.setFitInsetsTypes(0);
         try{
-            windows.addView(root,p);
-            banner=root;
+            root.windows.addView(root,p);
+            current=new WeakReference<>(root);
             text.announceForAccessibility(message);
             receipt(app,message,true);
             boolean animated=android.animation.ValueAnimator.areAnimatorsEnabled();
@@ -87,41 +88,88 @@ final class Feedback {
                 shake.setDuration(480);
                 shake.setStartDelay(60);
                 shake.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-                capsule.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
-                    public void onViewAttachedToWindow(View v){}
-                    public void onViewDetachedFromWindow(View v){shake.cancel();}
-                });
+                root.shake=shake;
                 shake.start();
             }
-            main.postDelayed(()->{
-                if(banner!=root)return;
-                root.animate().alpha(0).translationY(-Ui.dp(app,8)).setDuration(animated?180:0).withEndAction(()->{
-                    if(banner==root){clear();receipt(app,message,false);}
-                }).start();
-            },2800);
-        }catch(RuntimeException failure){clear();Toast.makeText(app,message,Toast.LENGTH_LONG).show();receipt(app,message,false);}
+            main.postDelayed(root.fade,2800);
+        }catch(RuntimeException failure){root.dismiss();Toast.makeText(app,message,Toast.LENGTH_LONG).show();receipt(app,message,false);}
     }
-    static void clear(){if(banner!=null){banner.animate().cancel();if(windows!=null)try{windows.removeViewImmediate(banner);}catch(IllegalArgumentException ignored){}}banner=null;windows=null;}
+    static void clear(){
+        if(Looper.myLooper()!=Looper.getMainLooper()){main.post(Feedback::clear);return;}
+        Banner root=current.get();
+        if(root!=null)root.dismiss();
+    }
+    private static final class Banner extends FrameLayout {
+        private final WindowManager windows;
+        private final String message;
+        private android.animation.ObjectAnimator shake;
+        private boolean dismissed;
+        private final Runnable fade=this::fadeOut;
+        private final Runnable expire=this::dismiss;
+        private final Runnable checkDetached=()->{if(getParent()==null)dismiss();};
+
+        Banner(Context app,String message){
+            super(app);
+            this.message=message;
+            windows=OverlayWindows.get(app);
+        }
+        private void fadeOut(){
+            if(dismissed)return;
+            if(!isAttachedToWindow()||!android.animation.ValueAnimator.areAnimatorsEnabled()){
+                dismiss();
+                return;
+            }
+            // A cancelled animation may never invoke its end action.
+            main.postDelayed(expire,2500);
+            animate().alpha(0).translationY(-Ui.dp(getContext(),8)).setDuration(180).withEndAction(expire).start();
+        }
+        private void dismiss(){
+            if(dismissed)return;
+            dismissed=true;
+            main.removeCallbacks(fade);
+            main.removeCallbacks(expire);
+            main.removeCallbacks(checkDetached);
+            animate().cancel();
+            if(shake!=null){shake.cancel();shake=null;}
+            if(current.get()==this){
+                current.clear();
+                receipt(getContext(),message,false);
+            }
+            // A same-frame replacement can arrive before the first attach traversal.
+            try{windows.removeViewImmediate(this);}catch(IllegalArgumentException ignored){}
+        }
+        @Override protected void onDetachedFromWindow(){
+            super.onDetachedFromWindow();
+            // OverlayWindows.refreshAll may immediately add this same view to a new host.
+            if(!dismissed)main.post(checkDetached);
+        }
+    }
     private static final class StatusGlyph extends View {
-        private final boolean success;
+        private final Path check;
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        StatusGlyph(Context context,boolean success){super(context);this.success=success;setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
-        @Override protected void onDraw(Canvas canvas){
-            canvas.save();
-            canvas.scale(getWidth()/24f,getHeight()/24f);
+        StatusGlyph(Context context,boolean success){
+            super(context);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             paint.setColor(success?0xFF162A1E:0xFF233B2C);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(success?2.4f:2.6f);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             if(success){
-                Path check=new Path();
+                check=new Path();
                 check.moveTo(5,13);check.lineTo(9,17);check.lineTo(19,7);
+            }else check=null;
+        }
+        @Override protected void onDraw(Canvas canvas){
+            canvas.save();
+            canvas.scale(getWidth()/24f,getHeight()/24f);
+            if(check!=null){
                 canvas.drawPath(check,paint);
             }else{
                 canvas.drawLine(12,7,12,13,paint);
                 paint.setStyle(Paint.Style.FILL);
                 canvas.drawCircle(12,17,1.4f,paint);
+                paint.setStyle(Paint.Style.STROKE);
             }
             canvas.restore();
         }

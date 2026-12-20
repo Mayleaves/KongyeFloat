@@ -144,7 +144,7 @@ final class V141Checks {
             else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
             return;
         }
-        FloatService service = FloatService.instance;
+        FloatService service = FloatService.current();
         SubtitleSession session = (SubtitleSession) V126Checks.get(service, "subtitles");
         if (command.equals("game_select")) {
             ResizableCropView crop = (ResizableCropView) V126Checks.get(session, "selection");

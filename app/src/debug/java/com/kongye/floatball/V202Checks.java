@@ -14,7 +14,7 @@ final class V202Checks {
 
     static void run(Context context,String command)throws Exception{
         if(command.equals("interrupt_policy")||command.equals("interrupt_wake")){
-            FloatService service=FloatService.instance;
+            FloatService service=FloatService.current();
             View ball=(View)V126Checks.get(service,"ball");
             ball.animate().cancel();
             ball.setScaleX(.65f);
@@ -48,6 +48,30 @@ final class V202Checks {
         }
         if(command.equals("feedback_short")){Feedback.show(context,"文字已复制");return;}
         if(command.equals("feedback_long")){Feedback.show(context,"保存失败，请检查剩余空间或权限后重试。当前图片会保留，可稍后再次保存。");return;}
+        if(command.equals("feedback_lifetime")){
+            Prefs.of(context).edit().remove("qa_v202_feedback_lifetime").apply();
+            java.lang.reflect.Field field=Feedback.class.getDeclaredField("main");
+            field.setAccessible(true);
+            Handler main=(Handler)field.get(null);
+            try{
+                Feedback.show(context,"反馈窗口测试");
+                View warning=Feedback.banner();
+                require(warning!=null,"warning banner missing");
+                Feedback.progress(context,"进度窗口测试");
+                View progress=Feedback.banner();
+                require(progress!=null&&progress!=warning,"progress banner missing");
+                checkDismissed(warning,main);
+                Feedback.success(context,"成功窗口测试");
+                View success=Feedback.banner();
+                require(success!=null&&success!=progress,"success banner missing");
+                checkDismissed(progress,main);
+                Feedback.clear();
+                checkDismissed(success,main);
+                require(Feedback.banner()==null,"stale banner");
+                Prefs.of(context).edit().putBoolean("qa_v202_feedback_lifetime",true).apply();
+            }finally{Feedback.clear();}
+            return;
+        }
         if(command.equals("native")){
             ResizableCropView crop=new ResizableCropView(context,null,false);
             crop.useRegionFrame();
@@ -64,8 +88,9 @@ final class V202Checks {
         }
         if(command.equals("state")){
             JSONObject out=new JSONObject();
-            if(FloatService.instance!=null){
-                View ball=(View)V126Checks.get(FloatService.instance,"ball");
+            FloatService service=FloatService.current();
+            if(service!=null){
+                View ball=(View)V126Checks.get(service,"ball");
                 out.put("scale_x",ball.getScaleX()).put("scale_y",ball.getScaleY()).put("ball_width",ball.getWidth());
             }
             if(capture!=null){
@@ -83,15 +108,22 @@ final class V202Checks {
                     out.put("viewport",new JSONArray(new int[]{root.getWidth(),root.getHeight()}));
                 }
             }
-            java.lang.reflect.Field field=Feedback.class.getDeclaredField("banner");
-            field.setAccessible(true);
-            if(field.get(null) instanceof ViewGroup banner){
+            if(Feedback.banner() instanceof ViewGroup banner){
                 ViewGroup pill=(ViewGroup)banner.getChildAt(0);
                 TextView label=(TextView)pill.getChildAt(1);
                 out.put("feedback_width",pill.getWidth()).put("feedback_height",pill.getHeight()).put("feedback_lines",label.getLineCount()).put("feedback_text",label.getText());
                 out.put("feedback_flags",((WindowManager.LayoutParams)banner.getLayoutParams()).flags);
             }
             Prefs.of(context).edit().putString("qa_v202_state",out.toString()).apply();
+        }
+    }
+    private static void checkDismissed(View root,Handler main)throws Exception{
+        require(root.getParent()==null&&Boolean.TRUE.equals(V126Checks.get(root,"dismissed")),"window not removed");
+        require(V126Checks.get(root,"shake")==null,"shake retained");
+        if(android.os.Build.VERSION.SDK_INT>=29){
+            for(String name:new String[]{"fade","expire","checkDetached"}){
+                require(!main.hasCallbacks((Runnable)V126Checks.get(root,name)),"callback retained: "+name);
+            }
         }
     }
     private static void require(boolean value,String name){if(!value)throw new AssertionError(name);}

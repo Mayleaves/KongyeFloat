@@ -9,7 +9,37 @@ import android.widget.FrameLayout;
 final class CaptureWindow {
     final Context context;final WindowManager manager;private View root;
     CaptureWindow(Context c){context=c;manager=OverlayWindows.get(c);}
-    FrameLayout frame(Runnable back){return new FrameLayout(context){@Override public boolean dispatchTouchEvent(MotionEvent event){if(Boolean.TRUE.equals(getTag(R.id.dock_morph_running)))return true;if(event.getActionMasked()==MotionEvent.ACTION_DOWN){animate().alpha(1).setDuration(160).start();if(getLayoutParams() instanceof WindowManager.LayoutParams at&&(at.flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0){at.flags&=~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;manager.updateViewLayout(this,at);}}return super.dispatchTouchEvent(event);}@Override public boolean dispatchKeyEvent(KeyEvent event){if(event.getKeyCode()==KeyEvent.KEYCODE_BACK){if(event.getAction()==KeyEvent.ACTION_UP)back.run();return true;}return super.dispatchKeyEvent(event);}};}
+    FrameLayout frame(Runnable back){
+        return new FrameLayout(context){
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                if(Boolean.TRUE.equals(getTag(R.id.dock_morph_running)))return true;
+                if(event.getActionMasked()==MotionEvent.ACTION_OUTSIDE
+                        && getLayoutParams() instanceof WindowManager.LayoutParams at
+                        && (at.flags&WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)!=0){
+                    at.flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                    manager.updateViewLayout(this,at);
+                    animate().alpha(.45f).setDuration(280).start();
+                    return false;
+                }
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    animate().alpha(1).setDuration(160).start();
+                    if(getLayoutParams() instanceof WindowManager.LayoutParams at
+                            && (at.flags&WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)!=0){
+                        at.flags&=~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+                        manager.updateViewLayout(this,at);
+                    }
+                }
+                return super.dispatchTouchEvent(event);
+            }
+            @Override public boolean dispatchKeyEvent(KeyEvent event){
+                if(event.getKeyCode()==KeyEvent.KEYCODE_BACK){
+                    if(event.getAction()==KeyEvent.ACTION_UP)back.run();
+                    return true;
+                }
+                return super.dispatchKeyEvent(event);
+            }
+        };
+    }
     void show(View view,boolean focusable){
         View previous=root;root=view;int flags=WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
         if(!focusable)flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
@@ -25,7 +55,9 @@ final class CaptureWindow {
     void showFloating(View view,int width,int maximumHeight,int x,int y){
         View previous=root;root=view;WindowManager.LayoutParams params=new WindowManager.LayoutParams(width,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         params.flags|=WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS|WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH|WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;params.windowAnimations=0;params.gravity=Gravity.TOP|Gravity.LEFT;params.x=x;params.y=y;params.setTitle("空叶置顶截图结果");params.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
-        if(maximumHeight==Ui.dp(context,88))params.height=maximumHeight;view.setOnTouchListener((v,e)->{if(e.getActionMasked()==MotionEvent.ACTION_OUTSIDE){params.flags|=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;manager.updateViewLayout(view,params);view.animate().alpha(.45f).setDuration(280).start();return false;}if(e.getActionMasked()==MotionEvent.ACTION_DOWN)view.animate().alpha(1).setDuration(160).start();return false;});view.getViewTreeObserver().addOnWindowFocusChangeListener(has->{if(has)view.animate().alpha(1).setDuration(180).start();});manager.addView(view,params);retire(previous);
+        if(maximumHeight==Ui.dp(context,88))params.height=maximumHeight;
+        view.getViewTreeObserver().addOnWindowFocusChangeListener(has->{if(has)view.animate().alpha(1).setDuration(180).start();});
+        manager.addView(view,params);retire(previous);
     }
     void move(int x,int y){if(root!=null){WindowManager.LayoutParams p=(WindowManager.LayoutParams)root.getLayoutParams();p.x=x;p.y=y;manager.updateViewLayout(root,p);}}
     int[] position(){if(root==null)return new int[]{0,0};WindowManager.LayoutParams p=(WindowManager.LayoutParams)root.getLayoutParams();return new int[]{p.x,p.y};}

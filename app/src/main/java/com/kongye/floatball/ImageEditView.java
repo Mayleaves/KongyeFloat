@@ -36,7 +36,9 @@ final class ImageEditView extends FrameLayout {
             float startX,startY;RectF before;
             public boolean onTouch(View view,MotionEvent event){if(selected==null)return false;switch(event.getActionMasked()){
                 case MotionEvent.ACTION_DOWN->{finishInput();resizing=true;gestureOriginal=selected.copy();before=markBounds(gestureOriginal);startX=event.getRawX();startY=event.getRawY();return true;}
-                case MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP->{if(!resizing)return false;float w=Math.max(1,before.width()),h=Math.max(1,before.height());float dx=(event.getRawX()-startX)/scale,dy=(event.getRawY()-startY)/scale;float factor=Math.max(.15f,Math.min(8f,1+(dx*w+dy*h)/(w*w+h*h)));resizeMark(selected,gestureOriginal,before.left,before.top,factor);refresh();if(event.getActionMasked()==MotionEvent.ACTION_UP){resizing=false;view.performClick();}return true;}
+                case MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP->{if(!resizing)return false;float w=Math.max(1,before.width()),h=Math.max(1,before.height());float dx=(event.getRawX()-startX)/scale,dy=(event.getRawY()-startY)/scale;float factor=Math.max(.15f,Math.min(8f,1+(dx*w+dy*h)/(w*w+h*h)));resizeMark(selected,gestureOriginal,before.left,before.top,factor);
+                    keepArrowInside(selected);
+                    refresh();if(event.getActionMasked()==MotionEvent.ACTION_UP){resizing=false;view.performClick();}return true;}
                 case MotionEvent.ACTION_CANCEL->{if(gestureOriginal!=null)resizeMark(selected,gestureOriginal,before.left,before.top,1);resizing=false;refresh();return true;}
             }return true;}
         });
@@ -90,7 +92,16 @@ final class ImageEditView extends FrameLayout {
     private RectF textBounds(Mark m){paint.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));paint.setTextSize(m.size);float width=m.size;String[] lines=m.text.split("\\n",-1);for(String line:lines)width=Math.max(width,paint.measureText(line));return new RectF(m.x,m.y+paint.ascent(),m.x+width,m.y+paint.descent()+(lines.length-1)*paint.getFontSpacing());}
     private RectF markBounds(Mark m){RectF r;if(m.tool.equals("text"))return textBounds(m);if(m.tool.equals("number")){float radius=m.size*.65f;return new RectF(m.ex-radius,m.ey-radius,m.ex+radius,m.ey+radius);}if(m.path!=null){r=new RectF();m.path.computeBounds(r,true);}else r=rect(m);if(m.tool.equals("arrow")){double angle=Math.atan2(m.ey-m.y,m.ex-m.x);float size=Math.max(m.width*4,m.size*.65f);for(double side:new double[]{-.48,.48})r.union(m.ex-size*(float)Math.cos(angle+side),m.ey-size*(float)Math.sin(angle+side));}r.inset(-m.width/2,-m.width/2);return r;}
     private boolean selectable(Mark m){return !m.tool.equals("mosaic");}
-    private Mark hit(float x,float y){float pad=dp(9)/scale;for(int i=marks.size()-1;i>=0;i--){Mark m=marks.get(i);if(!selectable(m))continue;RectF box=markBounds(m);box.inset(-pad,-pad);if(!box.contains(x,y))continue;if(m.path!=null){PathMeasure measure=new PathMeasure(m.path,false);float[] point=new float[2];boolean found=false;for(float d=0;d<=measure.getLength();d+=Math.max(1,pad/2)){measure.getPosTan(d,point,null);if(Math.hypot(point[0]-x,point[1]-y)<pad+m.width/2){found=true;break;}}if(!found)continue;}else if(m.tool.equals("line")||m.tool.equals("arrow")){float vx=m.ex-m.x,vy=m.ey-m.y,den=vx*vx+vy*vy;float t=den==0?0:Math.max(0,Math.min(1,((x-m.x)*vx+(y-m.y)*vy)/den));boolean near=Math.hypot(x-m.x-t*vx,y-m.y-t*vy)<=pad+m.width/2;if(!near&&m.tool.equals("arrow")){double angle=Math.atan2(m.ey-m.y,m.ex-m.x);float size=Math.max(m.width*4,m.size*.65f);for(double side:new double[]{-.48,.48})near|=segmentDistance(x,y,m.ex,m.ey,m.ex-size*(float)Math.cos(angle+side),m.ey-size*(float)Math.sin(angle+side))<=pad+m.width/2;}if(!near)continue;}return m;}return null;}
+    private Mark hit(float x,float y){float pad=dp(9)/scale;for(int i=marks.size()-1;i>=0;i--){Mark m=marks.get(i);if(!selectable(m))continue;RectF box=markBounds(m);box.inset(-pad,-pad);if(!box.contains(x,y))continue;
+            // With the arrow tool, the empty interior is a drawing surface. Keep the
+            // frame selectable at its stroke, even when the box is small.
+            if (tool.equals("arrow") && m.tool.equals("rect") && selected != m) {
+                RectF inner = rect(m);
+                float tolerance = pad + m.width / 2;
+                inner.inset(Math.min(tolerance, inner.width() / 4), Math.min(tolerance, inner.height() / 4));
+                if (inner.contains(x, y)) continue;
+            }
+            if(m.path!=null){PathMeasure measure=new PathMeasure(m.path,false);float[] point=new float[2];boolean found=false;for(float d=0;d<=measure.getLength();d+=Math.max(1,pad/2)){measure.getPosTan(d,point,null);if(Math.hypot(point[0]-x,point[1]-y)<pad+m.width/2){found=true;break;}}if(!found)continue;}else if(m.tool.equals("line")||m.tool.equals("arrow")){float vx=m.ex-m.x,vy=m.ey-m.y,den=vx*vx+vy*vy;float t=den==0?0:Math.max(0,Math.min(1,((x-m.x)*vx+(y-m.y)*vy)/den));boolean near=Math.hypot(x-m.x-t*vx,y-m.y-t*vy)<=pad+m.width/2;if(!near&&m.tool.equals("arrow")){double angle=Math.atan2(m.ey-m.y,m.ex-m.x);float size=Math.max(m.width*4,m.size*.65f);for(double side:new double[]{-.48,.48})near|=segmentDistance(x,y,m.ex,m.ey,m.ex-size*(float)Math.cos(angle+side),m.ey-size*(float)Math.sin(angle+side))<=pad+m.width/2;}if(!near)continue;}return m;}return null;}
     private float segmentDistance(float x,float y,float ax,float ay,float bx,float by){float vx=bx-ax,vy=by-ay,den=vx*vx+vy*vy,t=den==0?0:Math.max(0,Math.min(1,((x-ax)*vx+(y-ay)*vy)/den));return (float)Math.hypot(x-ax-t*vx,y-ay-t*vy);}
     private RectF selectionBox(){RectF box=markBounds(selected);float min=dp(36)/scale;if(box.width()<min){float center=box.centerX();box.left=center-min/2;box.right=center+min/2;}if(box.height()<min){float center=box.centerY();box.top=center-min/2;box.bottom=center+min/2;}return box;}
     private void refresh(){positionControls();invalidate();}
@@ -108,9 +119,25 @@ final class ImageEditView extends FrameLayout {
         return null;
     }
 
+    /** Work in image coordinates so letterboxing, pan and zoom cannot change the export limits. */
+    private void keepArrowInside(Mark arrow) {
+        if (!arrow.tool.equals("arrow")) return;
+        RectF bounds = markBounds(arrow); // Includes both wings and the round stroke caps.
+        // Only an oversized drawing or a resize can require reducing the scale.
+        float factor = Math.min(working.getWidth() / bounds.width(), working.getHeight() / bounds.height());
+        if (factor < 1) {
+            resizeMark(arrow, arrow, bounds.left, bounds.top, factor);
+            bounds = markBounds(arrow);
+        }
+        float dx = Math.max(-bounds.left, Math.min(0, working.getWidth() - bounds.right));
+        float dy = Math.max(-bounds.top, Math.min(0, working.getHeight() - bounds.bottom));
+        if (dx != 0 || dy != 0) moveMark(arrow, arrow, dx, dy);
+    }
+
     private void dragSelection(float dx, float dy) {
         if (draggedEnd == null) {
             moveMark(selected, gestureOriginal, dx, dy);
+            keepArrowInside(selected);
             return;
         }
         // Use the initial finger offset so a near hit doesn't snap the point to the finger.
@@ -186,9 +213,26 @@ final class ImageEditView extends FrameLayout {
         case MotionEvent.ACTION_DOWN->{downX=x;downY=y;downRawX=e.getRawX();downRawY=e.getRawY();moving=false;hadSelection=selected!=null;current=null;hitExisting=false;if(tool.equals("crop")){finishText();selected=null;float radius=dp(28)/scale;handle=0;if(Math.abs(x-crop.left)<radius)handle|=CropGeometry.LEFT;else if(Math.abs(x-crop.right)<radius)handle|=CropGeometry.RIGHT;if(Math.abs(y-crop.top)<radius)handle|=CropGeometry.TOP;else if(Math.abs(y-crop.bottom)<radius)handle|=CropGeometry.BOTTOM;cropBefore=new float[]{crop.left,crop.top,crop.right,crop.bottom};}else{
                 draggedEnd=arrowEndAt((e.getX()-display.left)/scale,(e.getY()-display.top)/scale);
                 Mark found=draggedEnd!=null?selected:hit(x,y);
-                if(found!=selected)finishInput();discardEmptyText();selected=found;hitExisting=found!=null;gestureOriginal=found==null?null:found.copy();}refresh();return true;}
+                if (found != selected) {
+                    finishInput();
+                    discardEmptyText();
+                    selected = found;
+                }
+                hitExisting = found != null;
+                gestureOriginal = found == null ? null : found.copy();
+            }
+            refresh();
+            return true;
+        }
         case MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP->{x=Math.max(0,Math.min(working.getWidth(),downX+(e.getRawX()-downRawX)/scale));y=Math.max(0,Math.min(working.getHeight(),downY+(e.getRawY()-downRawY)/scale));moving|=Math.hypot(x-downX,y-downY)>dp(3)/scale;if(tool.equals("crop")){float[] r=CropGeometry.adjust(cropBefore,handle,x-downX,y-downY,working.getWidth(),working.getHeight(),Math.min(32,Math.min(working.getWidth(),working.getHeight())));crop.set(r[0],r[1],r[2],r[3]);}else if(hitExisting){if(moving){finishInput();dragSelection(x-downX,y-downY);}}else if(!tool.equals("text")&&(moving||(!tool.equals("arrow")&&!hadSelection&&e.getActionMasked()==MotionEvent.ACTION_UP))){if(current==null){current=mark(tool,downX,downY);if(tool.equals("pen")||tool.equals("highlight")){current.path=new Path();current.path.moveTo(downX,downY);current.path.lineTo(downX+.1f,downY+.1f);}if(tool.equals("number")){int n=numberBase+1;for(Mark m:marks)if(m.tool.equals("number"))n=Math.max(n,m.number+1);current.number=n;}marks.add(current);}current.ex=x;current.ey=y;if(current.path!=null)current.path.lineTo(x,y);}
-            if(e.getActionMasked()==MotionEvent.ACTION_UP){if(current!=null){if(current.tool.equals("mosaic"))pixelate(current);selected=selectable(current)?current:null;current=null;}else if(tool.equals("text")&&!moving&&!hitExisting&&!hadSelection){selected=mark("text",x,y);selected.text="";marks.add(selected);}if(!moving&&selected!=null&&selected.tool.equals("text")){startInput();}performClick();}refresh();return true;}
+            if(e.getActionMasked()==MotionEvent.ACTION_UP){if(current!=null){if(current.tool.equals("mosaic"))pixelate(current);
+                    keepArrowInside(current);
+                    selected=selectable(current)?current:null;current=null;}else if(tool.equals("text")&&!moving&&!hitExisting&&!hadSelection){selected=mark("text",x,y);selected.text="";marks.add(selected);}if(!moving&&selected!=null&&selected.tool.equals("text")){
+                    if (typingMark == selected) {
+                        // A second tap must keep the active IME buffer, including pending composition.
+                        getContext().getSystemService(InputMethodManager.class).showSoftInput(this, 0);
+                    } else startInput();
+                }performClick();}refresh();return true;}
         case MotionEvent.ACTION_CANCEL->{if(current!=null){marks.remove(current);recycle(current);current=null;}if(hitExisting&&selected!=null&&gestureOriginal!=null)moveMark(selected,gestureOriginal,0,0);refresh();return true;}
     }return false;}
     @Override public boolean performClick(){super.performClick();return true;}

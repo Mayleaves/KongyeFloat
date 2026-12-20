@@ -60,8 +60,80 @@ final class EditorChecks {
         output.recycle();
         view.reset();
     }
+    static void editingEdgeChecks(Context c) {
+        Bitmap source = Bitmap.createBitmap(960,640,Bitmap.Config.ARGB_8888);
+        source.eraseColor(Color.WHITE);
+        ImageEditView view = new ImageEditView(c,source);
+        try {
+            view.measure(View.MeasureSpec.makeMeasureSpec(960,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1040,View.MeasureSpec.EXACTLY));
+            view.layout(0,0,960,1040);
+            view.color(Color.RED);
+            view.tool("arrow");
+            drag(view,480,720,480,320,MotionEvent.ACTION_UP);
+            RectF image = view.viewportBounds(), before = view.selectedBounds();
+            drag(view,480,520,480,240,MotionEvent.ACTION_UP);
+            RectF after = view.selectedBounds();
+            check(Math.abs(after.top-image.top)<.1f && Math.abs(after.height()-before.height())<.1f,
+                    "moving the shaft stops at the source edge without changing length");
+            Bitmap b = view.render();
+            int wings = 0;
+            for(int y=0;y<150;y++){
+                int span=0;
+                for(int x=300;x<660;x++) if(b.getPixel(x,y)==Color.RED)span++;
+                wings = Math.max(wings,span);
+            }
+            int shaft=0;
+            for(int x=300;x<660;x++) if(b.getPixel(x,200)==Color.RED)shaft++;
+            b.recycle();
+            check(shaft>0 && wings>shaft*2,"export retains the arrowhead at the top edge");
+            drag(view,480,400,960,400,MotionEvent.ACTION_UP);
+            after=view.selectedBounds();
+            check(Math.abs(after.right-image.right)<.1f && Math.abs(after.width()-before.width())<.1f,
+                    "right wing and stroke cap stay in the exported area");
+
+            view.reset();
+            view.tool("rect");
+            drag(view,100,300,540,700,MotionEvent.ACTION_UP);
+            RectF box = view.selectedBounds();
+            b=view.render();
+            long boxHash=hash(b);
+            b.recycle();
+            view.tool("arrow");
+            drag(view,300,500,790,360,MotionEvent.ACTION_UP);
+            check(view.marks().equals("rect,arrow,"),"arrow starts inside a hollow frame");
+            b=view.render();
+            check(b.getPixel(100,220)==Color.RED && b.getPixel(545,230)==Color.RED,
+                    "export includes both the original rectangle and the arrow");
+            b.recycle();
+            view.undo();
+            b=view.render();
+            check(hash(b)==boxHash,"undo restores the original frame in place");
+            b.recycle();
+            drag(view,100,500,150,500,MotionEvent.ACTION_UP);
+            check(view.marks().equals("rect,") && Math.abs(view.selectedBounds().left-box.left-50)<.1f,
+                    "rectangle border still permits dragging");
+
+            view.reset();
+            view.tool("text");
+            drag(view,360,520,360,520,MotionEvent.ACTION_UP);
+            drag(view,360,520,360,520,MotionEvent.ACTION_UP);
+            android.view.inputmethod.InputConnection ime =
+                    view.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            check(ime!=null && ime.commitText("Hello",1) && view.selectedText().equals("Hello"),
+                    "a second tap on the empty label retains live IME input");
+            view.finishText();
+            b=view.render();
+            check(view.marks().equals("text,") && red(b)>0,"double-tapped label is exported exactly once");
+            b.recycle();
+        } finally {
+            view.dispose();
+            source.recycle();
+        }
+    }
+
     static void run(Context c){count=0;Bitmap source=Bitmap.createBitmap(120,80,Bitmap.Config.ARGB_8888);for(int y=0;y<80;y++)for(int x=0;x<120;x++)source.setPixel(x,y,Color.rgb(x*2,y*3,(x+y)%256));ImageEditView view=new ImageEditView(c,source);view.measure(View.MeasureSpec.makeMeasureSpec(480,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY));view.layout(0,0,480,320);String failure="";
-        try{arrowChecks(view,source);long base=hash(source);view.mirror(false);Bitmap b=view.render();check(b.getPixel(0,0)==source.getPixel(119,0),"horizontal mirror pixels");b.recycle();view.reset();view.mirror(true);b=view.render();check(b.getPixel(0,0)==source.getPixel(0,79),"vertical mirror pixels");b.recycle();view.reset();view.rotate();b=view.render();check(b.getWidth()==80&&b.getHeight()==120,"rotation swaps dimensions");check(b.getPixel(79,0)==source.getPixel(0,0),"clockwise rotation pixels");b.recycle();view.reset();
+        try{arrowChecks(view,source);editingEdgeChecks(c);long base=hash(source);view.mirror(false);Bitmap b=view.render();check(b.getPixel(0,0)==source.getPixel(119,0),"horizontal mirror pixels");b.recycle();view.reset();view.mirror(true);b=view.render();check(b.getPixel(0,0)==source.getPixel(0,79),"vertical mirror pixels");b.recycle();view.reset();view.rotate();b=view.render();check(b.getWidth()==80&&b.getHeight()==120,"rotation swaps dimensions");check(b.getPixel(79,0)==source.getPixel(0,0),"clockwise rotation pixels");b.recycle();view.reset();
             for(String tool:new String[]{"pen","rect","line","arrow","number","mosaic"}){view.color(Color.RED);stroke(view,tool,70,70,370,250);b=view.render();check(hash(b)!=base,tool+" changes rendered pixels");b.recycle();view.undo();b=view.render();check(hash(b)==base,"undo "+tool);b.recycle();view.reset();}
             view.text(20,45,"KY");b=view.render();check(hash(b)!=base,"text paints pixels");b.recycle();view.reset();view.color(Color.RED);view.width(1);stroke(view,"line",50,50,420,260);b=view.render();int thin=red(b);b.recycle();view.reset();view.width(12);stroke(view,"line",50,50,420,260);b=view.render();check(red(b)>thin,"stroke thickness changes coverage");b.recycle();view.reset();stroke(view,"crop",0,160,80,160);b=view.render();check(b.getWidth()==100&&b.getHeight()==80,"crop removes left pixels");b.recycle();view.reset();
                         ResizableCropView mask=new ResizableCropView(c,null,true);mask.setInitial(new Rect(120,180,920,1820),1080,2000);mask.measure(View.MeasureSpec.makeMeasureSpec(1080,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(2000,View.MeasureSpec.EXACTLY));mask.layout(0,0,1080,2000);Bitmap overlay=Bitmap.createBitmap(1080,2000,Bitmap.Config.ARGB_8888);mask.draw(new Canvas(overlay));check(Color.alpha(overlay.getPixel(40,40))>150,"outside crop darkens");check(Color.alpha(overlay.getPixel(200,300))==0,"inside crop stays clear");check(Color.alpha(overlay.getPixel(132,192))==0,"live corners have no circular dot");overlay.recycle();

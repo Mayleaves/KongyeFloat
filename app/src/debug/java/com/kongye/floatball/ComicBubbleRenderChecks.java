@@ -37,7 +37,7 @@ final class ComicBubbleRenderChecks {
                 int checked=0;for(int y=0;y<900;y++)for(int x=0;x<1000;x++)if(Color.alpha(rim.getPixel(x,y))>0){checked++;if(source.getPixel(x,y)!=rendered.getPixel(x,y))throw new IllegalStateException("bubble outline changed at "+x+","+y);}
                 report.put("phase","complete").put("blocks",frame.blocks.size()).put("matchedColours",found.size()).put("unchangedOutlinePixels",checked);
             }catch(Throwable error){try{report.put("phase","failed").put("error",error.toString());}catch(Exception ignored){}}
-            finally{try{Files.writeString(new File(c.getExternalFilesDir("comic-check"),"bubble-render-checks.json").toPath(),report.toString(2));}catch(Exception ignored){}if(rendered!=null)rendered.recycle();source.recycle();rim.recycle();reader.close();finished.run();}
+            finally{try{Files.write(new File(c.getExternalFilesDir("comic-check"),"bubble-render-checks.json").toPath(),report.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(Exception ignored){}if(rendered!=null)rendered.recycle();source.recycle();rim.recycle();reader.close();finished.run();}
         });
     }
 }

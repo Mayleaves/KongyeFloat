@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause(){finishBallResize();AppMotion.pause(this);updateCheck.detach();if(visible.get()==this)visible.clear();handler.removeCallbacks(themeTicker);handler.removeCallbacks(accessibilityTicker);super.onPause();}
 
     private void finishBallResize() {
-        FloatService service = FloatService.instance;
+        FloatService service = FloatService.current();
         if (service != null) service.endBallResize();
     }
     @Override protected void onDestroy(){AppMotion.destroy(this);if(!isChangingConfigurations())updateCheck.close();handler.removeCallbacksAndMessages(null);if(powerTint!=null)powerTint.cancel();if(navMotion!=null)navMotion.cancel();if(tabMotion!=null)tabMotion.cancel();super.onDestroy();}
@@ -335,17 +335,17 @@ public class MainActivity extends Activity {
                     preview.opacity = Prefs.of(MainActivity.this).getInt("opacity", 90);
                     preview.update();
                 }
-                FloatService service = FloatService.instance;
+                FloatService service = FloatService.current();
                 if (service != null) service.updateBallAppearance(!tracking);
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {
                 tracking = true;
-                FloatService service = FloatService.instance;
+                FloatService service = FloatService.current();
                 if (service != null && key.equals("size_percent")) service.beginBallResize();
             }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 tracking = false;
-                FloatService service = FloatService.instance;
+                FloatService service = FloatService.current();
                 if (service != null) {
                     if (key.equals("size_percent")) service.endBallResize();
                     service.saveAppearancePosition();
@@ -369,7 +369,7 @@ public class MainActivity extends Activity {
                 case "enhanced_overlay" -> OverlayWindows.refreshAll();
                 case HIDE_FROM_RECENTS -> {updateRecentsVisibility(on);updateRecentsIcon(row,on);}
                 case "fade", "snap" -> {
-                    FloatService service = FloatService.instance;
+                    FloatService service = FloatService.current();
                     if (service != null) service.updateBallAppearance(true);
                 }
                 default -> refreshBall();

@@ -59,9 +59,14 @@ final class BallArt {
                 return new ImageView(c){
                     {setImageDrawable(drawable);setScaleType(ScaleType.MATRIX);setBackground(null);}
                     @Override protected void onSizeChanged(int w,int h,int ow,int oh){super.onSizeChanged(w,h,ow,oh);float vw=drawable.getIntrinsicWidth()*visible.width(),vh=drawable.getIntrinsicHeight()*visible.height(),scale=Math.min(w/vw,h/vh);Matrix matrix=new Matrix();matrix.setScale(scale,scale);matrix.postTranslate((w-vw*scale)/2-visible.left*drawable.getIntrinsicWidth()*scale,(h-vh*scale)/2-visible.top*drawable.getIntrinsicHeight()*scale);setImageMatrix(matrix);}
-                    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();if(drawable instanceof AnimatedImageDrawable animated){animated.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);animated.start();}}
+                    @Override protected void onAttachedToWindow(){super.onAttachedToWindow();if(drawable instanceof AnimatedImageDrawable animated)animated.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);}
                     @Override protected void onDetachedFromWindow(){if(drawable instanceof AnimatedImageDrawable animated)animated.stop();super.onDetachedFromWindow();}
-                    @Override protected void onWindowVisibilityChanged(int visible){super.onWindowVisibilityChanged(visible);if(drawable instanceof AnimatedImageDrawable animated){if(visible==VISIBLE)animated.start();else animated.stop();}}
+                    @Override public void onVisibilityAggregated(boolean visible) {
+                        super.onVisibilityAggregated(visible);
+                        if (drawable instanceof AnimatedImageDrawable animated) {
+                            if (visible) animated.start(); else animated.stop();
+                        }
+                    }
                 };
             }
             try(InputStream stream=new FileInputStream(file)){Movie movie=Movie.decodeStream(stream);if(movie!=null)return new MovieView(c,movie,bounds(c));}

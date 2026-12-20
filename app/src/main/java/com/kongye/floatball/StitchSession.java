@@ -4,7 +4,6 @@ import android.content.*;
 import android.graphics.*;
 import android.os.*;
 import android.text.TextUtils;
-import android.util.DisplayMetrics;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
@@ -16,6 +15,7 @@ final class StitchSession {
     private final java.util.function.BiConsumer<Bitmap,Boolean> completed;private final Context context;private final ExecutorService worker;private final Runnable finished;private final CaptureWindow page;private final WindowManager wm;
     private final Handler main=new Handler(Looper.getMainLooper());private final ArrayList<Part> parts=new ArrayList<>();private final ArrayList<View> liveViews=new ArrayList<>();private final ArrayList<View> handles=new ArrayList<>();
     private ResizableCropView crop;private RectF area;private Bitmap composite,thumbnail;private ImageView thumbnailView;private LinearLayout thumbnailBox;private TextView thumbnailCaption;private FrameLayout done;
+    private CaptureBounds display;
     private int width,height,nextId=1,jobs,token;private boolean horizontal,closed,busy,resizing;
     private FrameLayout verticalButton,horizontalButton;private View compactPlus,toolbar;private AutoScrollCapture autoScroll;private int autoAdded;
     private boolean toolsExpanded,liveVisible;
@@ -23,7 +23,7 @@ final class StitchSession {
     StitchSession(Context c,ExecutorService worker,Runnable finished,java.util.function.BiConsumer<Bitmap,Boolean> completed){this.completed=completed;context=c;this.worker=worker;this.finished=finished;wm=OverlayWindows.get(c);page=new CaptureWindow(c);horizontal="horizontal".equals(Prefs.of(c).getString("stitch_axis","vertical"));}
     private int dp(float value){return Ui.dp(context,value);}
     private void toast(String message){if(!closed)Feedback.show(context,message);}
-    void start(){DisplayMetrics metrics=new DisplayMetrics();wm.getDefaultDisplay().getRealMetrics(metrics);width=metrics.widthPixels;height=metrics.heightPixels;area=new RectF(dp(4),dp(42),width-dp(4),height-dp(26));showLive();}
+    void start(){display=CaptureBounds.current(wm);width=display.width();height=display.height();area=new RectF(dp(4),dp(42),width-dp(4),height-dp(26));showLive();}
     private WindowManager.LayoutParams params(int w,int h,int x,int y,boolean visual){
         int flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
         if(visual)flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
@@ -184,20 +184,41 @@ final class StitchSession {
         }
         return image;
     }
+    private Rect selectedArea() {
+        Rect selected = new Rect();
+        area.round(selected);
+        Rect safe = CaptureBounds.clip(selected, width, height, 32);
+        if (safe == null || !display.equals(CaptureBounds.current(wm))) {
+            toast("选区已变化，请恢复屏幕方向或重新选择，可保留已有长图");
+            return null;
+        }
+        return safe;
+    }
+
     private void capture(){
         if(closed||busy)return;if(parts.size()>=20){toast("最多添加 20 张，请编辑或完成");return;}AssistService service=AssistService.instance;if(service==null){toast("请开启空叶无障碍服务");return;}
-        setToolsExpanded(false);Feedback.clear();busy=true;int current=++token;RectF chosen=new RectF(area);visibleLive(false);
+        Rect chosen = selectedArea();
+        if (chosen == null) return;
+        setToolsExpanded(false);Feedback.clear();busy=true;int current=++token;visibleLive(false);
         main.postDelayed(()->{if(!closed&&busy&&current==token){++token;busy=false;visibleLive(true);toast("截图等待超时，可重试或完成已有截图");}},8000);
         main.postDelayed(()->{if(closed||current!=token)return;AssistService now=AssistService.instance;if(now==null){++token;busy=false;visibleLive(true);toast("无障碍服务已断开");return;}
             try{now.captureBitmap((image,error)->{if(closed||current!=token){if(image!=null)image.recycle();return;}++token;busy=false;visibleLive(true);if(image==null){toast(error);return;}
-                Bitmap cropped=null;try{int left=Math.max(0,Math.round(chosen.left*image.getWidth()/width)),top=Math.max(0,Math.round(chosen.top*image.getHeight()/height));int right=Math.min(image.getWidth(),Math.round(chosen.right*image.getWidth()/width)),bottom=Math.min(image.getHeight(),Math.round(chosen.bottom*image.getHeight()/height));if(right-left<32||bottom-top<32)throw new IllegalArgumentException();cropped=Bitmap.createBitmap(image,left,top,right-left,bottom-top);if(cropped==image)cropped=image.copy(Bitmap.Config.ARGB_8888,false);if(cropped.getWidth()>1080){Bitmap smaller=Bitmap.createScaledBitmap(cropped,1080,Math.max(1,cropped.getHeight()*1080/cropped.getWidth()),true);cropped.recycle();cropped=smaller;}Part part=new Part(nextId++,cropped);parts.add(part);try{layout(parts);}catch(IllegalArgumentException e){parts.remove(parts.size()-1);cropped.recycle();cropped=null;toast("长图达到尺寸上限，可删除部分截图或缩小区域");return;}cropped=null;updateThumbnail();receipt();}
+                Rect safe = display.map(chosen, image.getWidth(), image.getHeight());
+                if (safe == null || !display.equals(CaptureBounds.current(wm))) {
+                    image.recycle();
+                    toast("屏幕尺寸或方向已变化，可保留已有长图");
+                    return;
+                }
+                Bitmap cropped=null;try{
+                    cropped = CaptureBounds.copy(image, safe, 1080);
+                    Part part=new Part(nextId++,cropped);parts.add(part);try{layout(parts);}catch(IllegalArgumentException e){parts.remove(parts.size()-1);cropped.recycle();cropped=null;toast("长图达到尺寸上限，可删除部分截图或缩小区域");return;}cropped=null;updateThumbnail();receipt();}
                 catch(RuntimeException|OutOfMemoryError e){if(cropped!=null&&!cropped.isRecycled())cropped.recycle();toast("无法添加截图，请缩小区域");}finally{image.recycle();}
             });}catch(RuntimeException e){++token;busy=false;visibleLive(true);toast("截图服务暂不可用，请重试");}
         },300);
     }
     private void startAutoScroll(){
-        if(closed||busy)return;if(AssistService.instance==null){toast("请开启空叶无障碍服务");return;}if(parts.size()>=20){toast("最多添加 20 张，请预览或整理");return;}if(horizontal){setAxis(false);if(horizontal)return;}Feedback.clear();busy=true;autoAdded=0;visibleLive(false);Rect chosen=new Rect(Math.round(area.left),Math.round(area.top),Math.round(area.right),Math.round(area.bottom));Bitmap baseline=parts.isEmpty()?null:parts.get(parts.size()-1).image;
-        autoScroll=new AutoScrollCapture(context,chosen,width,height,baseline,worker,new AutoScrollCapture.Listener(){public boolean append(Bitmap image){if(closed||parts.size()>=20){image.recycle();return false;}Part part=new Part(nextId++,image);parts.add(part);try{layout(parts);}catch(IllegalArgumentException error){parts.remove(parts.size()-1);image.recycle();return false;}autoAdded++;updateThumbnail();visibleLive(false);receipt();return true;}public void finished(String reason){autoScroll=null;if(closed)return;busy=false;visibleLive(true);setToolsExpanded(false);receipt();if(reason!=null)toast(reason);}});receipt();autoScroll.start();
+        if(closed||busy)return;if(AssistService.instance==null){toast("请开启空叶无障碍服务");return;}if(parts.size()>=20){toast("最多添加 20 张，请预览或整理");return;}Rect chosen=selectedArea();if(chosen==null)return;if(horizontal){setAxis(false);if(horizontal)return;}Feedback.clear();busy=true;autoAdded=0;visibleLive(false);Bitmap baseline=parts.isEmpty()?null:parts.get(parts.size()-1).image;
+        autoScroll=new AutoScrollCapture(context,chosen,display,baseline,worker,new AutoScrollCapture.Listener(){public boolean append(Bitmap image){if(closed||parts.size()>=20){image.recycle();return false;}Part part=new Part(nextId++,image);parts.add(part);try{layout(parts);}catch(IllegalArgumentException error){parts.remove(parts.size()-1);image.recycle();return false;}autoAdded++;updateThumbnail();visibleLive(false);receipt();return true;}public void finished(String reason){autoScroll=null;if(closed)return;busy=false;visibleLive(true);setToolsExpanded(false);receipt();if(reason!=null)toast(reason);}});receipt();autoScroll.start();
     }
     private void updateThumbnail() {
         updateDoneButton();

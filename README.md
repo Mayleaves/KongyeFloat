@@ -1,8 +1,22 @@
 # 空叶悬浮球
 
-空叶悬浮球是一款 Android 快捷工具。在使用其他应用时，可以通过悬浮球打开工具菜单、截取画面、录屏或翻译字幕。
+空叶悬浮球把常用工具放在 Android 屏幕边缘。轻点悬浮球就能打开快捷菜单，在当前应用里截长图、录制选区、提取文字或翻译字幕。支持 Android 8.0 及以上，无需 Root。
 
 [下载最新正式版](https://github.com/Mayleaves/KongyeFloat/releases/latest) · [使用说明](docs/USER_GUIDE.md) · [所有版本](https://github.com/Mayleaves/KongyeFloat/releases)
+
+## 软件截图
+
+| 首页与常用工具 | 悬浮快捷菜单 | 外观与手势 |
+| :---: | :---: | :---: |
+| [![首页显示悬浮球运行状态、权限和常用工具](docs/gallery/home.png)](docs/gallery/home.png) | [![在当前应用上打开快捷菜单](docs/gallery/quick-menu.png)](docs/gallery/quick-menu.png) | [![调整悬浮球大小、透明度和手势动作](docs/gallery/gestures.png)](docs/gallery/gestures.png) |
+
+截取一块画面后，可以直接复制识别出的文字，也可以打开编辑器，用方框和箭头标出重点。
+
+| 框选截图区域 | 本机 OCR 识别 | 图片标注 |
+| :---: | :---: | :---: |
+| [![框选工具栏并查看选区尺寸](docs/gallery/region-capture.png)](docs/gallery/region-capture.png) | [![查看识别文字和原图，可复制、翻译或编辑](docs/gallery/ocr.png)](docs/gallery/ocr.png) | [![在截图上用方框和箭头标出录屏入口](docs/gallery/image-editor.png)](docs/gallery/image-editor.png) |
+
+以上图片截自 3.5.16 正式版，点击可查看原图。
 
 ## 主要功能
 
@@ -21,7 +35,7 @@
 
 1. 在首页开启悬浮窗权限，再开启悬浮球。
 2. 需要后台稳定运行、系统导航、截图或字幕翻译时，请开启系统无障碍列表中的「#空叶悬浮球」。区域截图、长截图和字幕翻译需要 Android 11 及以上。
-3. 录屏时按系统提示授权屏幕捕获。通知权限和麦克风权限按需开启。
+3. 录屏时按系统提示授权屏幕捕获。录制手机内部声音或麦克风声音需要录音权限。选择无声录屏时无需录音权限。
 
 ## 数据保存
 

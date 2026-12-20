@@ -204,7 +204,8 @@ public class ComicSettingsActivity extends Activity {
                             key.getText().toString().trim()));
                 }
                 prefs.edit().putString("comic_source", CODES[language]).putString("comic_engine", api ? "api" : "offline").apply();
-                if (FloatService.instance != null) FloatService.instance.stopComics();
+                FloatService floating = FloatService.current();
+                if (floating != null) floating.stopComics();
                 Feedback.show(this, "漫画翻译设置已保存");
                 finish();
             } catch (java.io.IOException error) {

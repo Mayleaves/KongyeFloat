@@ -12,9 +12,11 @@ final class AdSkipTree implements AutoCloseable {
     private final int windowId;
     private final Rect screen = new Rect();
     private boolean marker;
+    private boolean scrollContainer;
     private int labels;
     AccessibilityNodeInfo target;
     String rejection;
+    static final String PENDING_EVIDENCE = "pending-evidence";
 
     AdSkipTree(String pkg, AccessibilityNodeInfo root) {
         this.pkg = pkg;
@@ -39,8 +41,10 @@ final class AdSkipTree implements AutoCloseable {
                         rejection = "protected-page";
                         break;
                     }
-                    if (node.isScrollable() || node.getClassName() != null
-                            && node.getClassName().toString().endsWith("WebView")) {
+                    boolean web = node.getClassName() != null
+                            && node.getClassName().toString().endsWith("WebView");
+                    if (web || node.isScrollable()) {
+                        scrollContainer = !web;
                         rejection = "scroll-or-web";
                         break;
                     }
@@ -69,6 +73,28 @@ final class AdSkipTree implements AutoCloseable {
         if (rejection == null && target != null) rejection = rejectTarget();
     }
 
+    boolean rejectedFeed() { return scrollContainer; }
+
+    // inspect() stops at a scroll container. Veto an existing skip label anywhere
+    // else in that tree, even if its action or description conflicts. Never click
+    // search results: only a later complete inspection can supply a target.
+    static boolean noSkipOnFeed(AccessibilityNodeInfo root) {
+        long deadline = SystemClock.uptimeMillis() + 55;
+        try {
+            for (String label : new String[]{"跳过", "skip"}) {
+                var matches = root.findAccessibilityNodeInfosByText(label);
+                if (matches == null) return false;
+                for (var match : matches) match.recycle();
+                if (!matches.isEmpty() || SystemClock.uptimeMillis() > deadline) return false;
+            }
+            return true;
+        } catch (IllegalStateException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    boolean hasAdMarker() { return marker; }
+
     private boolean belongs(AccessibilityNodeInfo node) {
         return node.getWindowId() == windowId && node.getPackageName() != null
                 && pkg.contentEquals(node.getPackageName());
@@ -87,12 +113,13 @@ final class AdSkipTree implements AutoCloseable {
             click = true;
         }
         if (!click) return "no-click-action";
-        if (!AdSkipPolicy.target(target.getText(), target.getContentDescription(),
-                target.getViewIdResourceName(), marker)) return "weak-or-conflicting-label";
         Rect box = bounds();
-        return AdSkipPolicy.corner(box.left - screen.left, box.top - screen.top,
-                box.right - screen.left, box.bottom - screen.top, screen.width(), screen.height())
-                ? null : "geometry";
+        if (!AdSkipPolicy.corner(box.left - screen.left, box.top - screen.top,
+                box.right - screen.left, box.bottom - screen.top, screen.width(), screen.height())) return "geometry";
+        var evidence = AdSkipPolicy.evidence(target.getText(), target.getContentDescription(),
+                target.getViewIdResourceName(), marker);
+        if (evidence == AdSkipPolicy.Evidence.CONFLICT) return "conflicting-label";
+        return evidence == AdSkipPolicy.Evidence.PENDING ? PENDING_EVIDENCE : null;
     }
 
     Rect bounds() {

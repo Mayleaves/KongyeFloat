@@ -15,7 +15,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
@@ -170,37 +169,37 @@ final class RecordingPreview {
     private LinearLayout heading() {
         LinearLayout row = Ui.row(context);
         TextView title = Ui.text(context, isGif() ? "GIF 预览" : "录屏预览", 18, Ui.INK, true);
-        title.setContentDescription("拖动录制结果窗口");
-        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        title.setOnTouchListener(new View.OnTouchListener() {
-            private float downX, downY;
-            private int startX, startY;
-            @Override public boolean onTouch(View view, MotionEvent event) {
-                if (!pinned || overlay == null) return false;
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN -> {
-                        int[] position = overlay.position();
-                        startX = position[0];
-                        startY = position[1];
-                        downX = event.getRawX();
-                        downY = event.getRawY();
-                    }
-                    case MotionEvent.ACTION_MOVE -> {
-                        floatingX = startX + Math.round(event.getRawX() - downX);
-                        int bottom = context.getResources().getDisplayMetrics().heightPixels - dp(60);
-                        floatingY = Math.max(dp(24), Math.min(bottom, startY + Math.round(event.getRawY() - downY)));
-                        overlay.move(floatingX, floatingY);
-                    }
-                    case MotionEvent.ACTION_UP -> {
-                        view.performClick();
-                        int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
-                        int width = screenWidth - dp(16);
-                        if (floatingX < -width / 2 || floatingX > screenWidth - width / 2) dock(floatingX < 0);
-                    }
+        if (pinned) {
+            CaptureWindow window = overlay;
+            OverlayDragHandle handle = new OverlayDragHandle(context, CropGeometry.MOVE, 24) {
+                private int startX, startY;
+                @Override boolean begin() {
+                    if (!pinned || window == null || overlay != window) return false;
+                    int[] position = window.position();
+                    startX = position[0];
+                    startY = position[1];
+                    return true;
                 }
-                return true;
-            }
-        });
+                @Override void move(float dx, float dy) {
+                    if (window != overlay) return;
+                    floatingX = startX + Math.round(dx);
+                    int bottom = context.getResources().getDisplayMetrics().heightPixels - dp(60);
+                    floatingY = Math.max(dp(24), Math.min(bottom, startY + Math.round(dy)));
+                    window.move(floatingX, floatingY);
+                }
+                @Override void end(boolean cancelled) {
+                    if (window != overlay) return;
+                    if (cancelled) { move(0, 0); return; }
+                    int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
+                    int width = screenWidth - dp(16);
+                    if (floatingX < -width / 2 || floatingX > screenWidth - width / 2) dock(floatingX < 0);
+                }
+            };
+            handle.setContentDescription("拖动录制结果窗口");
+            title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            handle.addView(title, new FrameLayout.LayoutParams(-1, -2));
+            row.addView(handle, new LinearLayout.LayoutParams(0, -2, 1));
+        } else row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         addIcon(row, folded ? "expand" : "collapse", folded ? "展开录制结果" : "收起录制结果", () -> {
             if (busy) return;
             folded = !folded;
@@ -314,27 +313,19 @@ final class RecordingPreview {
             var metrics = context.getResources().getDisplayMetrics();
             View gif = RecordingMediaView.decode(context, file, metrics.widthPixels);
             if (gif != null) {
-                int height = metrics.heightPixels - dp(140);
+                int width = metrics.widthPixels;
+                int height = Math.max(1, metrics.heightPixels - dp(140));
                 if (gif instanceof ImageView image && image.getDrawable() != null) {
                     var drawable = image.getDrawable();
-                    height = Math.min(height, Math.round(metrics.widthPixels * drawable.getIntrinsicHeight()
-                            / (float) Math.max(1, drawable.getIntrinsicWidth())));
+                    float fit = Math.min(width / (float) Math.max(1, drawable.getIntrinsicWidth()),
+                            height / (float) Math.max(1, drawable.getIntrinsicHeight()));
+                    width = Math.max(1, Math.round(fit * drawable.getIntrinsicWidth()));
+                    height = Math.max(1, Math.round(fit * drawable.getIntrinsicHeight()));
                 }
-                root.addView(gif, new FrameLayout.LayoutParams(-1, height, Gravity.CENTER));
-                gif.setOnClickListener(view -> {});
-                gif.setOnTouchListener((view, event) -> {
-                    if (event.getActionMasked() != MotionEvent.ACTION_UP || !(view instanceof ImageView image)
-                            || image.getDrawable() == null) return false;
-                    var drawable = image.getDrawable();
-                    float fit = Math.min(view.getWidth() / (float) Math.max(1, drawable.getIntrinsicWidth()),
-                            view.getHeight() / (float) Math.max(1, drawable.getIntrinsicHeight()));
-                    float left = (view.getWidth() - drawable.getIntrinsicWidth() * fit) / 2;
-                    float top = (view.getHeight() - drawable.getIntrinsicHeight() * fit) / 2;
-                    if (event.getX() >= left && event.getX() <= view.getWidth() - left
-                            && event.getY() >= top && event.getY() <= view.getHeight() - top) return false;
-                    setLarge(false);
-                    return true;
-                });
+                // The backdrop receives taps in the margins. The image has no click action.
+                gif.setClickable(true);
+                gif.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                root.addView(gif, new FrameLayout.LayoutParams(width, height, Gravity.CENTER));
             }
         } else {
             video = new RecordingPlayer(context, file, true, playbackPosition, playbackPlaying, () -> {});

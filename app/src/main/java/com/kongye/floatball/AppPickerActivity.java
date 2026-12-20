@@ -132,7 +132,6 @@ public class AppPickerActivity extends Activity {
         masterSkipSwitch.setChecked(Prefs.of(this).getBoolean("ad_skip_enabled", false));
         masterSkipSwitch.setOnCheckedChangeListener((v, on) -> {
             Prefs.of(this).edit().putBoolean("ad_skip_enabled", on).apply();
-            if (AssistService.instance != null) AssistService.instance.adSkipSettingsChanged();
             if (on && AssistService.instance == null) Feedback.show(this, "请先开启无障碍服务");
             syncRuleHeaderState();
             if (adapter != null) adapter.notifyDataSetChanged();
@@ -556,7 +555,8 @@ public class AppPickerActivity extends Activity {
                 else edit.putString("app_mode_" + pkg, mode);
                 edit.apply();
                 for (int j = 0; j < choices.length; j++) choices[j].setChecked(j == selectedIndex);
-                if (FloatService.instance != null) FloatService.instance.foregroundChanged(AssistService.foregroundPackage);
+                FloatService floating = FloatService.current();
+                if (floating != null) floating.foregroundChanged(AssistService.foregroundPackage);
                 updateConfiguredCount();
                 adapter.notifyDataSetChanged();
             });
@@ -579,7 +579,6 @@ public class AppPickerActivity extends Activity {
         skip.setChecked(Prefs.of(this).getBoolean("app_skip_" + pkg, true));
         skip.setOnCheckedChangeListener((v, on) -> {
             Prefs.of(this).edit().putBoolean("app_skip_" + pkg, on).apply();
-            if (AssistService.instance != null) AssistService.instance.adSkipSettingsChanged();
             updateConfiguredCount();
             adapter.notifyDataSetChanged();
         });

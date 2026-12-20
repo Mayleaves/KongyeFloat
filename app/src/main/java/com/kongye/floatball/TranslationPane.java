@@ -22,11 +22,21 @@ final class TranslationPane extends LinearLayout implements AutoCloseable {
   field.setMinHeight(0);field.setMinimumHeight(0);field.setMinLines(1);field.setBackground(null);
   Ui.pad(field,0,0,0,0);field.setLineSpacing(Ui.dp(c,3),1);field.setVerticalScrollBarEnabled(true);
   field.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-  field.setOnTouchListener((view,event)->{if(event.getActionMasked()==MotionEvent.ACTION_DOWN)view.getParent().requestDisallowInterceptTouchEvent(true);else if(event.getActionMasked()==MotionEvent.ACTION_UP||event.getActionMasked()==MotionEvent.ACTION_CANCEL)view.getParent().requestDisallowInterceptTouchEvent(false);return false;});
   return field;
  }
  private LinearLayout textSection(Context c,String title,EditText field,boolean translated){
-  LinearLayout card=Ui.column(c);card.setContentDescription(title+"区域");Ui.pad(card,12,10,12,10);
+  LinearLayout card=new LinearLayout(c){
+   @Override public boolean dispatchTouchEvent(MotionEvent event){
+    // Leave taps, selection handles and accessibility clicks to the platform EditText.
+    boolean handled=super.dispatchTouchEvent(event);
+    if(event.getActionMasked()==MotionEvent.ACTION_DOWN && handled && event.getY()>=field.getTop()
+       && event.getY()<field.getBottom() && event.getX()>=field.getLeft() && event.getX()<field.getRight()){
+     requestDisallowInterceptTouchEvent(true);
+    }
+    return handled;
+   }
+  };
+  card.setOrientation(VERTICAL);card.setContentDescription(title+"区域");Ui.pad(card,12,10,12,10);
   android.graphics.drawable.GradientDrawable background=Ui.bg(translated?Ui.PALE:Ui.SURFACE,16,c);background.setStroke(Math.max(1,Ui.dp(c,.7f)),Ui.LINE);card.setBackground(background);
   LinearLayout heading=Ui.row(c);if(translated){View accent=new View(c);accent.setBackground(Ui.bg(Ui.GREEN,2,c));LayoutParams at=new LayoutParams(Ui.dp(c,3),Ui.dp(c,12));at.rightMargin=Ui.dp(c,6);heading.addView(accent,at);}
   heading.addView(Ui.text(c,title,12,translated?Ui.GREEN:Ui.MUTED,true));card.addView(heading);Ui.gap(card,6);

@@ -27,7 +27,7 @@ final class ComicOriginalChecks {
     private interface Step {void run()throws Exception;}
     private void after(long delay,Step step){main.postDelayed(()->{if(done)return;try{step.run();}catch(Throwable error){finish(error);}},delay);}
     void start(){after(0,()->{
-        service=FloatService.instance;if(service==null||AssistService.instance==null)throw new IllegalStateException("service not connected");
+        service=FloatService.current();if(service==null||AssistService.instance==null)throw new IllegalStateException("service not connected");
         service.stopComics();service.perform("comic");session=(ComicSession)field(service,"comics");invoke(session,"removePanel");
         overlay=(ComicOverlayView)field(session,"overlay");ball=(View)field(service,"ball");
         overlay.show(new ComicFrame(200,120,List.of(new ComicFrame.Block("SOURCE",new Rect(10,10,190,110),false,24,Color.WHITE,null,new Rect(20,20,180,100)))),List.of("测试译文"),new Rect(120,240,520,480));

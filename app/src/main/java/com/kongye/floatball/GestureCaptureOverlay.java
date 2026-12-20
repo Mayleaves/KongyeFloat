@@ -5,9 +5,9 @@ import android.view.View;
 /** The cross follows the ball; yellow locks a first corner for a drag-out region. */
 final class GestureCaptureOverlay extends View {
     final Paint paint=new Paint(3);float x,y,anchorX,anchorY;boolean ready,drawing;
-    java.util.function.Supplier<PointF> position;
+    private final int[] origin=new int[2];
     GestureCaptureOverlay(Context c){super(c);setContentDescription("区域截图红黄十字提示");setLayerType(LAYER_TYPE_SOFTWARE,null);}
-    @Override protected void onDraw(Canvas canvas){if(position!=null){PointF screen=position.get();x=screen.x;y=screen.y;}int[] origin=new int[2];getLocationOnScreen(origin);drawAt(canvas,origin[0],origin[1]);}
+    @Override protected void onDraw(Canvas canvas){getLocationOnScreen(origin);drawAt(canvas,origin[0],origin[1]);}
     void drawAt(Canvas canvas,int left,int top){
         canvas.save();canvas.translate(-left,-top);paint.clearShadowLayer();
         paint.setStrokeWidth(Ui.dp(getContext(),2));paint.setStyle(Paint.Style.STROKE);

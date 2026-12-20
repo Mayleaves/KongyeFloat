@@ -17,6 +17,16 @@ import java.util.function.Consumer;
 
 public class AssistService extends AccessibilityService {
     private final AdSkipController adSkip = new AdSkipController(this);
+    // The picker and a backup restore can both change these preferences.
+    private final SharedPreferences.OnSharedPreferenceChangeListener adSettings = (prefs, key) -> {
+        if (AssistService.instance != this) return;
+        if (key == null || "ad_skip_enabled".equals(key)) {
+            adSkip.settingsChanged();
+            updateClickEvents();
+        } else if (key.startsWith("app_skip_")) {
+            adSkip.settingsChanged();
+        }
+    };
     private final Handler adLifecycle = new Handler(Looper.getMainLooper());
     private final Runnable refreshAdForeground = this::refreshAdForeground;
     private int adRefreshRetries;
@@ -32,6 +42,7 @@ public class AssistService extends AccessibilityService {
     };
     @Override public void onCreate() {
         super.onCreate();
+        Prefs.of(this).registerOnSharedPreferenceChangeListener(adSettings);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_USER_PRESENT);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(adScreenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -55,26 +66,48 @@ public class AssistService extends AccessibilityService {
             adLifecycle.postDelayed(refreshAdForeground, 250);
         }
     }
-    void adSkipSettingsChanged(){adSkip.settingsChanged();}
+    private void updateClickEvents() {
+        var info = getServiceInfo();
+        if (info == null) return;
+        int click = AccessibilityEvent.TYPE_VIEW_CLICKED;
+        boolean enabled = Prefs.of(this).getBoolean("ad_skip_enabled", false);
+        if (enabled == ((info.eventTypes & click) != 0)) return;
+        info.eventTypes = enabled ? info.eventTypes | click : info.eventTypes & ~click;
+        setServiceInfo(info);
+    }
     public static AssistService instance;static volatile String foregroundPackage="";
-    @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;OverlayWindows.refreshAll();UpdateRestoreReceiver.resumeIfEnabled(this);MainActivity.accessibilityChanged();AccessibilityAccess.connected(this);adLifecycle.postDelayed(refreshAdForeground,300);}
-    @Override public boolean onUnbind(Intent intent){adLifecycle.removeCallbacks(refreshAdForeground);adSkip.screenOff();if(instance==this){instance=null;if(FloatService.instance!=null)FloatService.instance.stopSubtitles();}OverlayWindows.refreshAll();MainActivity.accessibilityChanged();return super.onUnbind(intent);}
-    @Override public void onDestroy(){adLifecycle.removeCallbacksAndMessages(null);unregisterReceiver(adScreenReceiver);adSkip.stop();if(instance==this){instance=null;if(FloatService.instance!=null)FloatService.instance.stopSubtitles();}OverlayWindows.refreshAll();MainActivity.accessibilityChanged();foregroundPackage="";if(FloatService.instance!=null)FloatService.instance.foregroundChanged("");super.onDestroy();}
+    @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;updateClickEvents();OverlayWindows.refreshAll();UpdateRestoreReceiver.resumeIfEnabled(this);MainActivity.accessibilityChanged();AccessibilityAccess.connected(this);adLifecycle.postDelayed(refreshAdForeground,300);}
+    @Override public boolean onUnbind(Intent intent){adLifecycle.removeCallbacks(refreshAdForeground);adSkip.screenOff();if(instance==this){instance=null;FloatService floating=FloatService.current();if(floating!=null)floating.stopSubtitles();}OverlayWindows.refreshAll();MainActivity.accessibilityChanged();return super.onUnbind(intent);}
+    @Override public void onDestroy(){
+        Prefs.of(this).unregisterOnSharedPreferenceChangeListener(adSettings);
+        adLifecycle.removeCallbacksAndMessages(null);unregisterReceiver(adScreenReceiver);adSkip.stop();if(instance==this){instance=null;FloatService floating=FloatService.current();if(floating!=null)floating.stopSubtitles();}OverlayWindows.refreshAll();MainActivity.accessibilityChanged();foregroundPackage="";FloatService floating=FloatService.current();if(floating!=null)floating.foregroundChanged("");super.onDestroy();}
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if(FloatService.instance!=null)FloatService.instance.comicScreenEvent(event);
+        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            adSkip.clicked(event);
+            return;
+        }
+        FloatService floating=FloatService.current();if(floating!=null)floating.comicScreenEvent(event);
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             adSkip.contentChanged(event.getPackageName(), event.getWindowId());
             return;
         }
         if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) adSkip.scrolled(event.getPackageName());
         if(event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
+        adSkip.windowChanged(event.getPackageName(),event.getWindowId());
         CharSequence name=event.getPackageName(),clazz=event.getClassName();String pkg=name==null?null:name.toString();
         if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0)Prefs.of(this).edit().putString("qa_a11y_pkg",pkg==null?"":pkg).putInt("qa_a11y_events",Prefs.of(this).getInt("qa_a11y_events",0)+1).apply();
         // Activity metadata arrives before the accessibility root cache on some devices.
-        if(pkg!=null&&clazz!=null&&!pkg.equals("com.android.systemui")){try{getPackageManager().getActivityInfo(new ComponentName(pkg,clazz.toString()),0);publishForeground(pkg);return;}catch(android.content.pm.PackageManager.NameNotFoundException ignored){}}
+        if(pkg!=null&&clazz!=null&&!pkg.equals("com.android.systemui")){
+            try {
+                getPackageManager().getActivityInfo(new ComponentName(pkg,clazz.toString()),0);
+                adSkip.activity(pkg,clazz.toString(),event.getWindowId());
+                publishForeground(pkg);
+                return;
+            } catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        }
         for(AccessibilityWindowInfo window:getWindows()){if(window.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION)continue;if(window.getId()==event.getWindowId()&&pkg!=null){publishForeground(pkg);return;}if(!window.isFocused()&&!window.isActive())continue;AccessibilityNodeInfo root=window.getRoot();if(root!=null){CharSequence packageName=root.getPackageName();root.recycle();if(packageName!=null){publishForeground(packageName.toString());return;}}}
     }
-    private void publishForeground(String pkg){if(pkg.equals("com.android.systemui"))return;foregroundPackage=pkg;adSkip.foreground(pkg);if(FloatService.instance!=null)FloatService.instance.foregroundChanged(pkg);}
+    private void publishForeground(String pkg){if(pkg.equals("com.android.systemui"))return;foregroundPackage=pkg;adSkip.foreground(pkg);FloatService floating=FloatService.current();if(floating!=null)floating.foregroundChanged(pkg);}
     @Override public void onInterrupt(){}
     static String captureError(int error){if(error==ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT)return "截图太快，请稍后重试";if(Build.VERSION.SDK_INT>=34&&error==ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)return "当前页面禁止截图，增强悬浮层不能解除截图保护";return "当前界面受保护或无法截图";}
     /** Explicit region capture only: retain geometry and never read password nodes. */

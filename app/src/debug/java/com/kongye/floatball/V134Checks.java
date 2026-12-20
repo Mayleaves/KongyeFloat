@@ -4,7 +4,7 @@ import android.app.*;import android.content.*;import android.os.*;import android
 final class V134Checks {
  static android.app.Application.ActivityLifecycleCallbacks awake;static final java.util.Set<Activity> awakePages=java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
- static Object layer()throws Exception{java.lang.reflect.Field f=AppMotion.class.getDeclaredField("exitLayer");f.setAccessible(true);return f.get(null);}
+ static AppExitLayer layer(){return AppMotion.exitLayer();}
  static int alpha(View host,int x,int y){Bitmap b=Bitmap.createBitmap(1,1,Bitmap.Config.ARGB_8888);b.eraseColor(0xFFFF00FF);Canvas canvas=new Canvas(b);canvas.translate(-x,-y);host.draw(canvas);int alpha=Color.alpha(b.getPixel(0,0));b.recycle();return alpha;}
  static void run(Context c,String cmd)throws Exception{
   if(cmd.equals("awake")){android.app.Application app=(android.app.Application)c.getApplicationContext();if(awake==null){awake=new android.app.Application.ActivityLifecycleCallbacks(){public void onActivityResumed(Activity a){if(a instanceof MainActivity||a instanceof AboutActivity){a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);awakePages.add(a);}}public void onActivityCreated(Activity a,Bundle b){}public void onActivityStarted(Activity a){}public void onActivityPaused(Activity a){}public void onActivityStopped(Activity a){}public void onActivitySaveInstanceState(Activity a,Bundle b){}public void onActivityDestroyed(Activity a){awakePages.remove(a);}};app.registerActivityLifecycleCallbacks(awake);}Activity a=V133Checks.top();if(a!=null){a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);awakePages.add(a);}return;}

@@ -29,11 +29,11 @@ public class ComicCheckActivity extends Activity {
             else if(command.equals("config"))startActivity(new android.content.Intent(this,ComicSettingsActivity.class));
             else if(command.equals("source-en"))Prefs.of(this).edit().putString("comic_source","en").putString("comic_engine","offline").apply();
             else if(command.equals("source-ja"))Prefs.of(this).edit().putString("comic_source","ja").putString("comic_engine","offline").apply();
-            else if(command.equals("comic")){if(FloatService.instance!=null)FloatService.instance.perform("comic");}
-            else if(command.equals("stop")){if(FloatService.instance!=null)FloatService.instance.stopComics();}
+            else if(command.equals("comic")){if(FloatService.current()!=null)FloatService.current().perform("comic");}
+            else if(command.equals("stop")){if(FloatService.current()!=null)FloatService.current().stopComics();}
             else if(command.equals("snapshot")){
                 report.put("connected",AssistService.instance!=null);
-                if(FloatService.instance!=null){var field=FloatService.class.getDeclaredField("comics");field.setAccessible(true);Object session=field.get(FloatService.instance);if(session!=null)for(String key:new String[]{"active","busy","translating","generation","status","boundPackage"}){var f=ComicSession.class.getDeclaredField(key);f.setAccessible(true);report.put(key,f.get(session));}}
+                if(FloatService.current()!=null){var field=FloatService.class.getDeclaredField("comics");field.setAccessible(true);Object session=field.get(FloatService.current());if(session!=null)for(String key:new String[]{"active","busy","translating","generation","status","boundPackage"}){var f=ComicSession.class.getDeclaredField(key);f.setAccessible(true);report.put(key,f.get(session));}}
             }
             save("control_complete");
         }catch(Exception error){error(error.getClass().getSimpleName());}finish();return;}

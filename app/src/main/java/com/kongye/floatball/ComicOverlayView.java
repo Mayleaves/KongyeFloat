@@ -11,6 +11,8 @@ final class ComicOverlayView extends View {
     private final ArrayList<Drawing> drawings=new ArrayList<>();
     private final TextPaint paint=new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint.FontMetrics metrics=new Paint.FontMetrics();
+    private final char[] glyph=new char[2]; // A code point may need a surrogate pair.
     ComicOverlayView(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);paint.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));}
     void clear(){drawings.clear();invalidate();}
     void show(ComicFrame frame,List<String> translations,Rect area){
@@ -27,8 +29,7 @@ final class ComicOverlayView extends View {
             float minimum=Math.max(2,b.font()*Math.min(sx,sy)*.70f);
             for(;font>=minimum;font-=.5f){
                 paint.setTextSize(font);
-                Paint.FontMetrics metrics=paint.getFontMetrics();
-                if(vertical!=null){if(ComicTypography.fits(vertical.length,r.width(),r.height(),font,metrics.descent-metrics.ascent)){fitted=true;break;}}
+                if(vertical!=null){paint.getFontMetrics(metrics);if(ComicTypography.fits(vertical.length,r.width(),r.height(),font,metrics.descent-metrics.ascent)){fitted=true;break;}}
                 else{String value=translations.get(i);layout=StaticLayout.Builder.obtain(value,0,value.length(),new TextPaint(paint),Math.max(1,(int)r.width())).setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).setLineSpacing(font*.10f,1.08f).build();if(layout.getHeight()<=r.height()){fitted=true;break;}}
             }
             if(!fitted)continue;
@@ -37,14 +38,18 @@ final class ComicOverlayView extends View {
         }invalidate();
     }
     @Override protected void onDraw(Canvas canvas){
-        for(Drawing d:drawings){RectF r=d.textBounds();canvas.save();canvas.clipRect(d.bounds());if(d.clip()!=null)canvas.clipPath(d.clip());fill.setColor(d.background());canvas.drawRect(d.bounds(),fill);canvas.restore();canvas.save();canvas.clipRect(r);paint.setColor(ComicPaperColor.ink(d.background()));paint.setTextSize(d.font());
+        for(int n=0;n<drawings.size();n++){Drawing d=drawings.get(n);RectF r=d.textBounds();canvas.save();canvas.clipRect(d.bounds());if(d.clip()!=null)canvas.clipPath(d.clip());fill.setColor(d.background());canvas.drawRect(d.bounds(),fill);canvas.restore();canvas.save();canvas.clipRect(r);paint.setColor(ComicPaperColor.ink(d.background()));paint.setTextSize(d.font());
             if(d.vertical()!=null){
-                Paint.FontMetrics metrics=paint.getFontMetrics();float glyphHeight=metrics.descent-metrics.ascent;
+                paint.getFontMetrics(metrics);float glyphHeight=metrics.descent-metrics.ascent;
                 int capacity=Math.max(1,ComicTypography.rows(r.height(),d.font(),glyphHeight));
                 int columns=Math.max(1,(d.vertical().length+capacity-1)/capacity),rows=Math.max(1,(d.vertical().length+columns-1)/columns);
                 float step=ComicTypography.columnStep(d.font()),pitch=ComicTypography.characterStep(d.font()),right=r.centerX()+(columns-1)*step/2f;
                 float baseline=r.centerY()-((rows-1)*pitch+glyphHeight)/2f-metrics.ascent;paint.setTextAlign(Paint.Align.CENTER);
-                for(int i=0;i<d.vertical().length;i++){float x=right-(i/rows)*step,y=baseline+(i%rows)*pitch;canvas.drawText(new String(Character.toChars(d.vertical()[i])),x,y,paint);}
+                for(int i=0;i<d.vertical().length;i++){
+                    float x=right-(i/rows)*step,y=baseline+(i%rows)*pitch;
+                    int count=Character.toChars(d.vertical()[i],glyph,0);
+                    canvas.drawText(glyph,0,count,x,y,paint);
+                }
                 paint.setTextAlign(Paint.Align.LEFT);
             }else if(d.horizontal()!=null){d.horizontal().getPaint().setColor(paint.getColor());canvas.translate(r.left,r.centerY()-d.horizontal().getHeight()/2f);d.horizontal().draw(canvas);}
             canvas.restore();

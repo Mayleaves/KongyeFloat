@@ -45,9 +45,9 @@ final class V3Checks {
             if(!saved){present=Prefs.of(c).contains("vault_package");original=Prefs.of(c).getString("vault_package","");saved=true;}
             Prefs.of(c).edit().putString("vault_package","com.kongye.docs.docktest").apply();return;
         }
-        if(command.equals("restore")){if(saved){var e=Prefs.of(c).edit();if(present)e.putString("vault_package",original);else e.remove("vault_package");e.apply();saved=false;original=null;}if(FloatService.instance!=null){Object controller=V126Checks.get(FloatService.instance,"passwordFill");if(controller instanceof PasswordFillController fill)fill.cancel();V126Checks.call(FloatService.instance,"closePanel");}return;}
+        if(command.equals("restore")){if(saved){var e=Prefs.of(c).edit();if(present)e.putString("vault_package",original);else e.remove("vault_package");e.apply();saved=false;original=null;}if(FloatService.current()!=null){Object controller=V126Checks.get(FloatService.current(),"passwordFill");if(controller instanceof PasswordFillController fill)fill.cancel();V126Checks.call(FloatService.current(),"closePanel");}return;}
         if(command.startsWith("config_")){if(!"com.kongye.docs.docktest".equals(new VaultClient(c).providerPackage()))throw new IllegalStateException("Fixture only");Bundle args=new Bundle();args.putString("mode",command.substring(7));new VaultClient(c).call("fixture_config",args).clear();Prefs.of(c).edit().remove("qa_feedback_message").apply();return;}
-        if(command.equals("fill")){FloatService.instance.perform("password_fill");return;}
+        if(command.equals("fill")){FloatService.current().perform("password_fill");return;}
         if(command.equals("change_site")){c.getContentResolver().call(Uri.parse("content://com.kongye.floatball.fillfixture.report"),"change",null,null);return;}
         if(command.equals("state")){
             JSONObject state=new JSONObject();

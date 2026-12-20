@@ -100,7 +100,9 @@ public final class BackupActivity extends Activity {
         tabBar.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> moveIndicator(tabPosition));
         pager = new ViewPager(this) {
             @Override public boolean onInterceptTouchEvent(MotionEvent event) { return !work.busy && super.onInterceptTouchEvent(event); }
-            @Override public boolean onTouchEvent(MotionEvent event) { return !work.busy && super.onTouchEvent(event); }
+            @Override public boolean canScrollHorizontally(int direction) {
+                return !work.busy && super.canScrollHorizontally(direction);
+            }
         };
         pager.setContentDescription("备份方式，可左右滑动切换"); pager.setOffscreenPageLimit(1);
         for (int i = 0; i < 2; i++) {

@@ -60,12 +60,12 @@ final class V205Checks {
             SharedPreferences prefs=Prefs.of(context);
             if(!noteSaved){notePresent=prefs.contains("note");originalNote=prefs.getString("note","");noteSaved=true;}
             prefs.edit().putString("note","Generated clear-note sample 205").apply();
-            FloatService.instance.perform("notes");
+            FloatService.current().perform("notes");
             return;
         }
-        if(command.equals("notes")){FloatService.instance.perform("notes");return;}
+        if(command.equals("notes")){FloatService.current().perform("notes");return;}
         if(command.equals("restore")){
-            V126Checks.call(FloatService.instance,"closePanel");
+            V126Checks.call(FloatService.current(),"closePanel");
             if(noteSaved){
                 SharedPreferences.Editor edit=Prefs.of(context).edit();
                 if(notePresent)edit.putString("note",originalNote);else edit.remove("note");
@@ -77,15 +77,14 @@ final class V205Checks {
             JSONObject out=new JSONObject();
             out.put("intro",V126Checks.get(page,"intro")!=null);
             if(V126Checks.get(page,"intro") instanceof View intro)out.put("intro_alpha",intro.getAlpha());
-            if(FloatService.instance!=null)out.put("panel",V126Checks.get(FloatService.instance,"panel")!=null);
+            FloatService service=FloatService.current();
+            if(service!=null)out.put("panel",V126Checks.get(service,"panel")!=null);
             out.put("note_empty",Prefs.of(context).getString("note","").isEmpty());
-            java.lang.reflect.Field field=Feedback.class.getDeclaredField("banner");
-            field.setAccessible(true);
-            if(field.get(null) instanceof ViewGroup banner){
+            if(Feedback.banner() instanceof ViewGroup banner){
                 ViewGroup capsule=(ViewGroup)banner.getChildAt(0),badge=(ViewGroup)capsule.getChildAt(0);
                 out.put("badge_color",((GradientDrawable)badge.getBackground()).getColor().getDefaultColor());
                 out.put("badge_width",badge.getWidth());
-                out.put("success",V126Checks.get(badge.getChildAt(0),"success"));
+                out.put("success",V126Checks.get(badge.getChildAt(0),"check")!=null);
                 out.put("shake",capsule.getTranslationX());
             }
             Prefs.of(context).edit().putString("qa_v205_state",out.toString()).apply();

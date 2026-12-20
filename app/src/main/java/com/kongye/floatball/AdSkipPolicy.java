@@ -6,6 +6,23 @@ import java.util.regex.Pattern;
 /** A timer describes a label. It does not establish that the page is an ad. */
 final class AdSkipPolicy {
     static final long WINDOW_MS = 10000;
+    static final long HOME_SETTLE_MS = 1800;
+
+    static boolean taobaoEntry(String pkg, String activity) {
+        return "com.taobao.taobao".equals(pkg)
+                && "com.taobao.tao.welcome.Welcome".equals(activity);
+    }
+
+    // Only a transient launch frame can defer inspection. A rejected tree is never clickable.
+    static boolean canInspectHome(long age, boolean entryWindow, boolean waiting,
+                                  boolean seenTarget) {
+        return entryWindow && !seenTarget && age >= 0
+                && age < (waiting ? HOME_SETTLE_MS : 600);
+    }
+
+    static boolean replacementInTime(long age, boolean confirming) {
+        return age >= 0 && age < HOME_SETTLE_MS + (confirming ? 400 : 0);
+    }
     private static final Pattern LABEL = Pattern.compile(
             "(?i)(?:([0-9]{1,2})\\s*[s秒]?\\s*)?(跳过(?:广告)?|skip(?:\\s+ad)?)"
                     + "(?:\\s*[(（]?\\s*([0-9]{1,2})\\s*[s秒]?\\s*[)）]?)?");
@@ -54,13 +71,16 @@ final class AdSkipPolicy {
         return label.contains("广告") || label.toLowerCase(Locale.ROOT).contains("ad");
     }
 
-    static boolean target(CharSequence text, CharSequence description, String viewId, boolean adMarker) {
+    enum Evidence { CONFLICT, PENDING, CONFIRMED }
+
+    static Evidence evidence(CharSequence text, CharSequence description, String viewId, boolean adMarker) {
         String a = clean(text), b = clean(description), id = resource(viewId);
-        if (a.isEmpty() && b.isEmpty() || DANGER_ID.matcher(id).find()) return false;
+        if (a.isEmpty() && b.isEmpty() || DANGER_ID.matcher(id).find()) return Evidence.CONFLICT;
         int ta = a.isEmpty() ? -1 : seconds(a), tb = b.isEmpty() ? -1 : seconds(b);
-        if (ta == -2 || tb == -2 || ta >= 0 && tb >= 0 && ta != tb) return false;
-        return explicit(a) || explicit(b) || SKIP_ID.matcher(id).find()
+        if (ta == -2 || tb == -2 || ta >= 0 && tb >= 0 && ta != tb) return Evidence.CONFLICT;
+        boolean confirmed = explicit(a) || explicit(b) || SKIP_ID.matcher(id).find()
                 || adMarker && (ta > 0 || tb > 0);
+        return confirmed ? Evidence.CONFIRMED : Evidence.PENDING;
     }
 
     static boolean corner(int l, int t, int r, int b, int width, int height) {

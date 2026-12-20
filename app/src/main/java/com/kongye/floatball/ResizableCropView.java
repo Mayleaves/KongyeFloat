@@ -8,16 +8,24 @@ import java.util.function.Consumer;
 /** Four edges, four corners and a move handle. Background can be frozen or live. */
 final class ResizableCropView extends View {
     private static final float TAN_HALF_ARROW_ANGLE = 0.41421356f; // tan(22.5°)
+    private static final int[] EDGE_MODES={CropGeometry.TOP,CropGeometry.RIGHT,CropGeometry.BOTTOM,CropGeometry.LEFT};
+    private static final Typeface SIZE_FACE=Typeface.create("monospace",Typeface.NORMAL);
+    private final Rect backgroundBounds=new Rect(),labelSource=new Rect();
+    private final Path cutout=new Path(),shade=new Path();
+    private final float[][] handlePoints=new float[8][2];
+    private String sizeLabel;
+    private float density;
+    private DashPathEffect borderEffect;
     private final Bitmap background;private final boolean live;
     final RectF area=new RectF();private final Paint paint=new Paint(3);private final Path dash=new Path();
     private int handle=-1;private float downX,downY;private float[] original;private boolean creating;
     private Consumer<RectF> changed;
     private boolean subtitleFrame,regionFrame,edgeControls;
     private final android.graphics.drawable.Drawable moveIcon;
-    ResizableCropView(Context c,Bitmap background,boolean live){super(c);this.background=background;this.live=live;moveIcon=c.getDrawable(R.drawable.ic_move_area).mutate();moveIcon.setTint(Color.WHITE);setContentDescription("截图选择框，可拖动四边和四角调整大小，拖动中心移动");}
+    ResizableCropView(Context c,Bitmap background,boolean live){super(c);this.background=background;this.live=live;updateDensity();moveIcon=c.getDrawable(R.drawable.ic_move_area).mutate();moveIcon.setTint(Color.WHITE);setContentDescription("截图选择框，可拖动四边和四角调整大小，拖动中心移动");}
     void setChanged(Consumer<RectF> callback){changed=callback;}
     void useSubtitleFrame(){subtitleFrame=true;}
-    void useLongshotControls(){edgeControls=true;setContentDescription("漫画阅读选框，拖动上下左右箭头调整四边，拖动中心移动");}
+    void useLongshotControls(){edgeControls=true;updateDensity();setContentDescription("漫画阅读选框，拖动上下左右箭头调整四边，拖动中心移动");}
     void useRegionFrame(){regionFrame=true;}
     void resetSubtitleFrame(){
         area.set(getWidth()*.1f,getHeight()*.35f,getWidth()*.9f,getHeight()*.58f);
@@ -25,8 +33,20 @@ final class ResizableCropView extends View {
     }
     void setInitial(Rect source,int sourceW,int sourceH){if(source!=null){area.set(source);initialW=sourceW;initialH=sourceH;}}
     private int initialW,initialH;
-    private float d(float n){return Ui.dp(getContext(),n);}
+    private void updateDensity(){
+        float scale=Ui.density(getContext());
+        if(scale==density&&(!(live||edgeControls)||borderEffect!=null))return;
+        density=scale;
+        if(live||edgeControls)borderEffect=new DashPathEffect(new float[]{d(5),d(4)},0);
+    }
+    @Override protected void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        updateDensity();
+    }
+    private float d(float n){return Math.round(n*density);}
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        updateDensity();
+        backgroundBounds.set(0,0,w,h);
         if(area.isEmpty()){
             if(subtitleFrame)area.set(w*.1f,h*.35f,w*.9f,h*.58f);
             else area.set(w*.1f,h*.3f,w*.9f,h*.7f);
@@ -35,17 +55,43 @@ final class ResizableCropView extends View {
         else if(oldW>0&&oldH>0){area.left*=w/(float)oldW;area.right*=w/(float)oldW;area.top*=h/(float)oldH;area.bottom*=h/(float)oldH;}
         notifyChange();
     }
-    Rect sourceRect(int width,int height){return new Rect(Math.max(0,Math.round(area.left*width/Math.max(1,getWidth()))),Math.max(0,Math.round(area.top*height/Math.max(1,getHeight()))),Math.min(width,Math.round(area.right*width/Math.max(1,getWidth()))),Math.min(height,Math.round(area.bottom*height/Math.max(1,getHeight()))));}
-    void addTouchRegion(Region region){
-        int radius=(int)d(25);float[][] points=points();for(int i=0;i<points.length;i++){if(edgeControls&&i%2==0)continue;float[] p=points[i];region.op(new Rect((int)p[0]-radius,(int)p[1]-radius,(int)p[0]+radius,(int)p[1]+radius),Region.Op.UNION);}
-        region.op(new Rect((int)area.centerX()-radius,(int)area.centerY()-radius,(int)area.centerX()+radius,(int)area.centerY()+radius),Region.Op.UNION);
+    Rect sourceRect(int width,int height){
+        Rect result=new Rect();
+        setSourceRect(result,width,height);
+        return result;
     }
-    float[][] points(){
+    private void setSourceRect(Rect result,int width,int height){
+        int w=Math.max(1,getWidth()),h=Math.max(1,getHeight());
+        result.set(Math.max(0,Math.round(area.left*width/w)),Math.max(0,Math.round(area.top*height/h)),
+                Math.min(width,Math.round(area.right*width/w)),Math.min(height,Math.round(area.bottom*height/h)));
+    }
+    void addTouchRegion(Region region){
+        int radius=(int)d(25);
+        fillPoints(handlePoints);
+        for(int i=0;i<handlePoints.length;i++){
+            if(edgeControls&&i%2==0)continue;
+            int x=(int)handlePoints[i][0],y=(int)handlePoints[i][1];
+            region.op(x-radius,y-radius,x+radius,y+radius,Region.Op.UNION);
+        }
+        int x=(int)area.centerX(),y=(int)area.centerY();
+        region.op(x-radius,y-radius,x+radius,y+radius,Region.Op.UNION);
+    }
+    // External callers can keep a snapshot. Internal drawing and hit testing reuse the view's buffer.
+    float[][] points(){return fillPoints(new float[8][2]);}
+    private float[][] fillPoints(float[][] points){
         float inset=live||edgeControls?Math.min(d(32),Math.min(area.width(),area.height())/4):0;
         float bottom=live||edgeControls?Math.min(area.bottom-inset,getHeight()-d(84)):area.bottom;
-        return new float[][]{{area.left,area.top},{area.centerX(),area.top+inset},{area.right,area.top},{area.right-inset,area.centerY()},{area.right,area.bottom},{area.centerX(),bottom},{area.left,area.bottom},{area.left+inset,area.centerY()}};
+        points[0][0]=area.left;       points[0][1]=area.top;
+        points[1][0]=area.centerX();  points[1][1]=area.top+inset;
+        points[2][0]=area.right;      points[2][1]=area.top;
+        points[3][0]=area.right-inset;points[3][1]=area.centerY();
+        points[4][0]=area.right;      points[4][1]=area.bottom;
+        points[5][0]=area.centerX();  points[5][1]=bottom;
+        points[6][0]=area.left;       points[6][1]=area.bottom;
+        points[7][0]=area.left+inset; points[7][1]=area.centerY();
+        return points;
     }
-    private int hit(float x,float y){float edge=d(25);if(edgeControls){float[][] p=points();int[] modes={CropGeometry.TOP,CropGeometry.RIGHT,CropGeometry.BOTTOM,CropGeometry.LEFT};for(int i=0;i<4;i++)if(Math.hypot(x-p[i*2+1][0],y-p[i*2+1][1])<=edge)return modes[i];return Math.hypot(x-area.centerX(),y-area.centerY())<edge?CropGeometry.MOVE:-1;}boolean withinY=y>=area.top-edge&&y<=area.bottom+edge,withinX=x>=area.left-edge&&x<=area.right+edge;boolean left=withinY&&Math.abs(x-area.left)<edge,right=withinY&&Math.abs(x-area.right)<edge,top=withinX&&Math.abs(y-area.top)<edge,bottom=withinX&&Math.abs(y-area.bottom)<edge;int mode=0;if(left)mode|=CropGeometry.LEFT;else if(right)mode|=CropGeometry.RIGHT;if(top)mode|=CropGeometry.TOP;else if(bottom)mode|=CropGeometry.BOTTOM;if(mode!=0)return mode;if((!live&&area.contains(x,y))||Math.hypot(x-area.centerX(),y-area.centerY())<edge)return CropGeometry.MOVE;return -1;}
+    private int hit(float x,float y){float edge=d(25);if(edgeControls){float[][] p=fillPoints(handlePoints);for(int i=0;i<4;i++)if(Math.hypot(x-p[i*2+1][0],y-p[i*2+1][1])<=edge)return EDGE_MODES[i];return Math.hypot(x-area.centerX(),y-area.centerY())<edge?CropGeometry.MOVE:-1;}boolean withinY=y>=area.top-edge&&y<=area.bottom+edge,withinX=x>=area.left-edge&&x<=area.right+edge;boolean left=withinY&&Math.abs(x-area.left)<edge,right=withinY&&Math.abs(x-area.right)<edge,top=withinX&&Math.abs(y-area.top)<edge,bottom=withinX&&Math.abs(y-area.bottom)<edge;int mode=0;if(left)mode|=CropGeometry.LEFT;else if(right)mode|=CropGeometry.RIGHT;if(top)mode|=CropGeometry.TOP;else if(bottom)mode|=CropGeometry.BOTTOM;if(mode!=0)return mode;if((!live&&area.contains(x,y))||Math.hypot(x-area.centerX(),y-area.centerY())<edge)return CropGeometry.MOVE;return -1;}
     @Override public boolean onTouchEvent(MotionEvent event){float x=clamp(event.getX(),0,getWidth()),y=clamp(event.getY(),0,getHeight());switch(event.getActionMasked()){
         case MotionEvent.ACTION_DOWN->{handle=hit(x,y);creating=handle<0&&!live&&!edgeControls;if(handle<0&&!creating)return false;downX=x;downY=y;original=new float[]{area.left,area.top,area.right,area.bottom};if(creating)area.set(x,y,x,y);return true;}
         case MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP->{if(creating)area.set(Math.min(downX,x),Math.min(downY,y),Math.max(downX,x),Math.max(downY,y));else if(handle>=0){float[] r=CropGeometry.adjust(original,handle,x-downX,y-downY,getWidth(),getHeight(),d(36));area.set(r[0],r[1],r[2],r[3]);}if(event.getActionMasked()==MotionEvent.ACTION_UP){if(area.width()<d(20)||area.height()<d(20)){if(subtitleFrame)area.set(original[0],original[1],original[2],original[3]);else area.set(getWidth()*.1f,getHeight()*.3f,getWidth()*.9f,getHeight()*.7f);}performClick();handle=-1;}notifyChange();return true;}
@@ -53,12 +99,12 @@ final class ResizableCropView extends View {
     }return false;}
     private static float clamp(float value,float min,float max){return Math.max(min,Math.min(max,value));}
     private void notifyChange(){
-        if(android.os.Build.VERSION.SDK_INT>=29){java.util.ArrayList<Rect> exclusions=new java.util.ArrayList<>();int radius=(int)d(24);for(float[] point:points())exclusions.add(new Rect((int)point[0]-radius,(int)point[1]-radius,(int)point[0]+radius,(int)point[1]+radius));setSystemGestureExclusionRects(exclusions);}
+        if(android.os.Build.VERSION.SDK_INT>=29){java.util.ArrayList<Rect> exclusions=new java.util.ArrayList<>(8);int radius=(int)d(24);for(float[] point:fillPoints(handlePoints))exclusions.add(new Rect((int)point[0]-radius,(int)point[1]-radius,(int)point[0]+radius,(int)point[1]+radius));setSystemGestureExclusionRects(exclusions);}
         invalidate();if(changed!=null)changed.accept(new RectF(area));
     }
     @Override public boolean performClick(){super.performClick();return true;}
     @Override protected void onDraw(Canvas canvas){
-        if(background!=null&&!background.isRecycled())canvas.drawBitmap(background,null,new Rect(0,0,getWidth(),getHeight()),null);
+        if(background!=null&&!background.isRecycled())canvas.drawBitmap(background,null,backgroundBounds,null);
         if(regionFrame){drawRegionFrame(canvas);return;}
         paint.setStyle(Paint.Style.FILL);paint.setColor(live||edgeControls?0xCC000000:0x88000000);canvas.drawRect(0,0,getWidth(),area.top,paint);canvas.drawRect(0,area.bottom,getWidth(),getHeight(),paint);canvas.drawRect(0,area.top,area.left,area.bottom,paint);canvas.drawRect(area.right,area.top,getWidth(),area.bottom,paint);
         if(subtitleFrame){
@@ -80,8 +126,8 @@ final class ResizableCropView extends View {
             canvas.drawPath(dash,paint);
             return;
         }
-        paint.setColor(Ui.GREEN);paint.setStrokeWidth(d(2));paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(live||edgeControls?new DashPathEffect(new float[]{d(5),d(4)},0):null);canvas.drawRect(area,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
-        float[][] handles=points();
+        paint.setColor(Ui.GREEN);paint.setStrokeWidth(d(2));paint.setStyle(Paint.Style.STROKE);paint.setPathEffect(borderEffect);canvas.drawRect(area,paint);paint.setPathEffect(null);paint.setStyle(Paint.Style.FILL);
+        float[][] handles=fillPoints(handlePoints);
         if(live||edgeControls){paint.setStrokeWidth(d(1));canvas.drawLine(area.centerX(),area.top,handles[1][0],handles[1][1],paint);canvas.drawLine(area.right,area.centerY(),handles[3][0],handles[3][1],paint);canvas.drawLine(area.centerX(),area.bottom,handles[5][0],handles[5][1],paint);canvas.drawLine(area.left,area.centerY(),handles[7][0],handles[7][1],paint);}
         for (int i = 0; i < handles.length; i++) {
             if ((live||edgeControls) && i % 2 == 0) continue;
@@ -113,11 +159,11 @@ final class ResizableCropView extends View {
     }
     private void drawRegionFrame(Canvas canvas){
         float radius=Math.min(d(18),Math.min(area.width(),area.height())/3);
-        Path cutout=new Path();
+        cutout.rewind();
         cutout.addRoundRect(area,radius,radius,Path.Direction.CW);
-        Path shade=new Path();
+        shade.rewind();
         shade.addRect(0,0,getWidth(),getHeight(),Path.Direction.CW);
-        shade.addRoundRect(area,radius,radius,Path.Direction.CW);
+        shade.addPath(cutout);
         shade.setFillType(Path.FillType.EVEN_ODD);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0x9E09100D);
@@ -143,6 +189,11 @@ final class ResizableCropView extends View {
         paint.setColor(0xFFB5D68E);
         paint.setStrokeWidth(d(4));
         paint.setStrokeCap(Paint.Cap.ROUND);
+        dash.rewind();
+        dash.moveTo(length,0);
+        dash.lineTo(radius,0);
+        dash.arcTo(0,0,radius*2,radius*2,270,-90,false);
+        dash.lineTo(0,length);
         for(int index=0;index<4;index++){
             boolean left=index%2==0,top=index<2;
             float x=left?area.left:area.right,y=top?area.top:area.bottom;
@@ -150,11 +201,6 @@ final class ResizableCropView extends View {
             canvas.save();
             canvas.translate(x,y);
             canvas.scale(sx,sy);
-            dash.reset();
-            dash.moveTo(length,0);
-            dash.lineTo(radius,0);
-            dash.arcTo(0,0,radius*2,radius*2,270,-90,false);
-            dash.lineTo(0,length);
             canvas.drawPath(dash,paint);
             canvas.restore();
         }
@@ -179,11 +225,13 @@ final class ResizableCropView extends View {
         paint.setStrokeCap(Paint.Cap.BUTT);
     }
     private void drawRegionSize(Canvas canvas){
-        Rect source=sourceRect(background==null?getWidth():background.getWidth(),background==null?getHeight():background.getHeight());
-        String label="区域截图 · "+source.width()+" × "+source.height()+" px";
-        paint.setTypeface(Typeface.create("monospace",Typeface.NORMAL));
+        int previousWidth=labelSource.width(),previousHeight=labelSource.height();
+        setSourceRect(labelSource,background==null?getWidth():background.getWidth(),background==null?getHeight():background.getHeight());
+        if(sizeLabel==null||labelSource.width()!=previousWidth||labelSource.height()!=previousHeight)
+            sizeLabel="区域截图 · "+labelSource.width()+" × "+labelSource.height()+" px";
+        paint.setTypeface(SIZE_FACE);
         paint.setTextSize(Ui.sp(getContext(), 11));
-        float width=paint.measureText(label)+d(30),height=d(24);
+        float width=paint.measureText(sizeLabel)+d(30),height=d(24);
         float x=Math.max(d(6),Math.min(getWidth()-width-d(6),area.left+d(2)));
         float y=area.top-d(30);
         if(y<d(6))y=area.top+d(8);
@@ -197,7 +245,6 @@ final class ResizableCropView extends View {
         paint.setColor(0xFFF6C945);
         canvas.drawCircle(x+d(10),y+height/2,d(3),paint);
         paint.setColor(0xFFE2F0E4);
-        Paint.FontMetrics font=paint.getFontMetrics();
-        canvas.drawText(label,x+d(20),y+height/2-(font.ascent+font.descent)/2,paint);
+        canvas.drawText(sizeLabel,x+d(20),y+height/2-(paint.ascent()+paint.descent())/2,paint);
     }
 }

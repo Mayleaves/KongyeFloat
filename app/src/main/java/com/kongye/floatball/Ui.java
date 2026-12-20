@@ -111,11 +111,49 @@ final class Ui {
     static class Icon extends View {
         final Paint p=new Paint(3); final Path path=new Path(); final String name; final int color;
         public Icon(Context c){this(c,"leaf",GREEN);}
-        Icon(Context c,String name,int color){super(c);this.name=name;this.color=color;setLayerType(View.LAYER_TYPE_SOFTWARE,null);}
+        private static final Typeface BOLD=Typeface.create("sans-serif",Typeface.BOLD);
+        private final boolean fixedPath;
+        private android.graphics.drawable.Drawable mark;
+        Icon(Context c,String name,int color){
+            super(c);this.name=name;this.color=color;setLayerType(View.LAYER_TYPE_SOFTWARE,null);
+            p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
+            fixedPath=preparePath();
+        }
+        // Icon names and design coordinates never change. Keep expensive path operations out of onDraw.
+        private boolean preparePath(){
+            switch(name){
+                case "nav_home" -> {
+                    path.moveTo(8,29);path.lineTo(28,10);path.quadTo(32,6,36,10);path.lineTo(56,29);path.quadTo(60,33,55,36);path.lineTo(52,37);path.lineTo(52,53);path.quadTo(52,59,46,59);path.lineTo(18,59);path.quadTo(12,59,12,53);path.lineTo(12,37);path.lineTo(9,36);path.quadTo(4,33,8,29);path.close();
+                    Path cuts=new Path();cuts.addRoundRect(27,38,37,65,5,5,Path.Direction.CW);
+                    Path vein=new Path();vein.moveTo(17,30);vein.lineTo(31,17);
+                    Paint cutter=new Paint(p);cutter.setStyle(Paint.Style.STROKE);cutter.setStrokeWidth(3.4f);
+                    Path stroke=new Path();cutter.getFillPath(vein,stroke);cuts.op(stroke,Path.Op.UNION);path.op(cuts,Path.Op.DIFFERENCE);
+                }
+                case "nav_settings" -> {
+                    path.addCircle(12,12,6.7f,Path.Direction.CW);
+                    for(int i=0;i<6;i++){double angle=i*Math.PI/3;path.addCircle(12+6.7f*(float)Math.cos(angle),12+6.7f*(float)Math.sin(angle),4.1f,Path.Direction.CW);}
+                    Path center=new Path();center.addCircle(12,12,3.8f,Path.Direction.CW);path.op(center,Path.Op.DIFFERENCE);
+                }
+                case "record_settings" -> {for(int i=0;i<24;i++){double angle=-Math.PI/2+i*Math.PI/12;float radius=(i%4==1||i%4==2)?10:8;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();}
+                case "settings" -> {
+                    for(int i=0;i<32;i++){double a=-Math.PI/2+i*Math.PI/16;float radius=(i%4==1||i%4==2)?9.5f:7.8f;float x=12+(float)Math.cos(a)*radius,y=12+(float)Math.sin(a)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();
+                }
+                default -> {return false;}
+            }
+            return true;
+        }
+        private void drawMark(Canvas canvas,int resource){
+            if(mark==null){
+                android.graphics.drawable.Drawable drawable=getContext().getDrawable(resource);
+                if(drawable==null)return;
+                mark=drawable.mutate();mark.setTint(color);mark.setBounds(0,0,24,24);
+            }
+            mark.draw(canvas);
+        }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas); canvas.save(); canvas.scale(getWidth()/24f,getHeight()/24f);
-            p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
-            path.reset();
+            p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);
+            if(!fixedPath)path.rewind();
             switch(name) {
                 case "leaf" -> {
                     p.setStyle(Paint.Style.FILL);path.moveTo(5,16);path.cubicTo(3,8,9,4,21,4);path.cubicTo(21,14,15,21,8,19);path.close();canvas.drawPath(path,p);
@@ -125,29 +163,18 @@ final class Ui {
                 case "update_arrow" -> {canvas.drawLine(5,12,19,12,p);canvas.drawLine(14,7,19,12,p);canvas.drawLine(19,12,14,17,p);}
                 case "ball_leaf" -> {p.setStrokeWidth(2);path.moveTo(17,4);path.cubicTo(11.5f,4,6,8,6,15.5f);path.cubicTo(6,17.5f,7,19,7,19);path.cubicTo(7,19,8.5f,20,10.5f,20);path.cubicTo(18,20,22,14.5f,22,9);path.cubicTo(22,6.5f,20,4,17,4);path.moveTo(5,20);path.lineTo(15,10);canvas.drawPath(path,p);}
                 case "leaf_outline" -> {path.moveTo(5,17);path.cubicTo(2,9,10,3,21,3);path.cubicTo(21,14,15,21,7,19);canvas.drawPath(path,p);canvas.drawLine(3,22,17,8,p);}
-                case "nav_home" -> {
-                    canvas.save();canvas.scale(24f/64,24f/64);p.setStyle(Paint.Style.FILL);
-                    path.moveTo(8,29);path.lineTo(28,10);path.quadTo(32,6,36,10);path.lineTo(56,29);path.quadTo(60,33,55,36);path.lineTo(52,37);path.lineTo(52,53);path.quadTo(52,59,46,59);path.lineTo(18,59);path.quadTo(12,59,12,53);path.lineTo(12,37);path.lineTo(9,36);path.quadTo(4,33,8,29);path.close();
-                    Path cuts=new Path();cuts.addRoundRect(27,38,37,65,5,5,Path.Direction.CW);Path vein=new Path();vein.moveTo(17,30);vein.lineTo(31,17);Paint cutter=new Paint(p);cutter.setStyle(Paint.Style.STROKE);cutter.setStrokeWidth(3.4f);Path stroke=new Path();cutter.getFillPath(vein,stroke);cuts.op(stroke,Path.Op.UNION);path.op(cuts,Path.Op.DIFFERENCE);canvas.drawPath(path,p);canvas.restore();
-                }
-                case "nav_settings" -> {
-                    p.setStyle(Paint.Style.FILL);path.addCircle(12,12,6.7f,Path.Direction.CW);
-                    for(int i=0;i<6;i++){double angle=i*Math.PI/3;path.addCircle(12+6.7f*(float)Math.cos(angle),12+6.7f*(float)Math.sin(angle),4.1f,Path.Direction.CW);}
-                    Path center=new Path();center.addCircle(12,12,3.8f,Path.Direction.CW);path.op(center,Path.Op.DIFFERENCE);canvas.drawPath(path,p);
-                }
-                case "record_settings" -> {for(int i=0;i<24;i++){double angle=-Math.PI/2+i*Math.PI/12;float radius=(i%4==1||i%4==2)?10:8;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();canvas.drawPath(path,p);canvas.drawCircle(12,12,3.8f,p);}
-                case "settings" -> {
-                    canvas.save();canvas.rotate(15,12,12);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.8f);
-                    for(int i=0;i<32;i++){double a=-Math.PI/2+i*Math.PI/16;float radius=(i%4==1||i%4==2)?9.5f:7.8f;float x=12+(float)Math.cos(a)*radius,y=12+(float)Math.sin(a)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();canvas.drawPath(path,p);canvas.drawCircle(12,12,3.2f,p);canvas.restore();
-                }
+                case "nav_home" -> {canvas.save();canvas.scale(24f/64,24f/64);p.setStyle(Paint.Style.FILL);canvas.drawPath(path,p);canvas.restore();}
+                case "nav_settings" -> {p.setStyle(Paint.Style.FILL);canvas.drawPath(path,p);}
+                case "record_settings" -> {canvas.drawPath(path,p);canvas.drawCircle(12,12,3.8f,p);}
+                case "settings" -> {canvas.save();canvas.rotate(15,12,12);p.setStrokeWidth(1.8f);canvas.drawPath(path,p);canvas.drawCircle(12,12,3.2f,p);canvas.restore();}
                 case "screen" -> {canvas.drawRoundRect(4,2,20,22,3,3,p);canvas.drawLine(9,18,15,18,p);}
                 case "apps_grid" -> {for(int x=3;x<=14;x+=11)for(int y=3;y<=14;y+=11)canvas.drawRoundRect(x,y,x+7,y+7,2,2,p);}
                 case "sun" -> {canvas.drawCircle(12,12,4,p);for(int i=0;i<8;i++){double a=i*Math.PI/4;canvas.drawLine(12+7*(float)Math.cos(a),12+7*(float)Math.sin(a),12+10*(float)Math.cos(a),12+10*(float)Math.sin(a),p);}}
-                case "theme_system" -> {android.graphics.drawable.Drawable mark=getContext().getDrawable(R.drawable.ic_sun_moon);if(mark!=null){mark=mark.mutate();mark.setTint(color);mark.setBounds(0,0,24,24);mark.draw(canvas);}}
+                case "theme_system" -> drawMark(canvas,R.drawable.ic_sun_moon);
                 case "theme" -> {p.setStyle(Paint.Style.STROKE);path.moveTo(11.8f,2.1f);path.cubicTo(6.3f,1.8f,2,6.4f,2,12);path.cubicTo(2,17.6f,6.5f,22,12,22);path.cubicTo(16.6f,22,20.5f,19,21.8f,14.7f);path.cubicTo(22.1f,13.6f,21.1f,12.9f,20.3f,13.6f);path.cubicTo(17.1f,16.5f,11.9f,15.9f,9.6f,12.4f);path.cubicTo(7.3f,8.8f,8.4f,5.1f,12.1f,3.3f);path.cubicTo(12.8f,2.9f,12.6f,2.1f,11.8f,2.1f);path.close();canvas.drawPath(path,p);}
                 case "app_ball" -> {canvas.drawRoundRect(3,3,10,10,2,2,p);canvas.drawRoundRect(14,3,21,10,2,2,p);canvas.drawRoundRect(3,14,10,21,2,2,p);canvas.drawCircle(17.5f,17.5f,4.5f,p);p.setStyle(Paint.Style.FILL);canvas.drawCircle(17.5f,17.5f,1.5f,p);}
                 case "image" -> {canvas.drawRoundRect(3,3,21,21,3,3,p);canvas.drawCircle(8,8,2,p);path.moveTo(3,17);path.lineTo(9,12);path.lineTo(13,15);path.lineTo(16,12);path.lineTo(21,17);canvas.drawPath(path,p);}
-                case "github" -> {android.graphics.drawable.Drawable mark=getContext().getDrawable(R.drawable.ic_github_mark);if(mark!=null){mark=mark.mutate();mark.setTint(color);mark.setBounds(0,0,24,24);mark.draw(canvas);}}
+                case "github" -> drawMark(canvas,R.drawable.ic_github_mark);
                 case "back" -> {canvas.drawLine(15,6,9,12,p);canvas.drawLine(9,12,15,18,p);}
                 case "forward" -> {canvas.drawLine(8,5,16,12,p);canvas.drawLine(16,12,8,19,p);}
                 case "home" -> {path.moveTo(2,11);path.lineTo(12,2);path.lineTo(22,11);path.lineTo(19,11);path.lineTo(19,22);path.lineTo(5,22);path.lineTo(5,11);path.close();canvas.drawPath(path,p);canvas.drawRect(10,15,14,22,p);}
@@ -156,7 +183,8 @@ final class Ui {
                     path.lineTo(20.8f,7.1f);path.quadTo(21.6f,7.5f,20.8f,7.9f);
                     path.lineTo(12.8f,12.2f);path.quadTo(12,12.6f,11.2f,12.2f);
                     path.lineTo(3.2f,7.9f);path.quadTo(2.4f,7.5f,3.2f,7.1f);path.close();
-                    for(float y:new float[]{12.3f,17.1f}){
+                    for(int line=0;line<2;line++){
+                        float y=line==0?12.3f:17.1f;
                         path.moveTo(3,y);path.lineTo(11.2f,y+4.4f);
                         path.quadTo(12,y+4.8f,12.8f,y+4.4f);path.lineTo(21,y);
                     }
@@ -184,7 +212,7 @@ final class Ui {
                     canvas.drawLine(18.5f,10.3f,20,15,p);
                 }
                 case "subtitle_sliders" -> {
-                    for(int x:new int[]{5,12,19}){
+                    for(int x=5;x<=19;x+=7){
                         int y=x==12?8:15;
                         canvas.drawLine(x,3,x,y-2,p);
                         canvas.drawCircle(x,y,2,p);
@@ -255,7 +283,7 @@ final class Ui {
                     path.moveTo(18,8);path.lineTo(22,12);path.lineTo(18,16);canvas.drawPath(path,p);
                 }
                 case "apps" -> {p.setStyle(Paint.Style.FILL);for(int x=5;x<=19;x+=7)for(int y=5;y<=19;y+=7)canvas.drawCircle(x,y,2.1f,p);}
-                case "screenshot" -> {android.graphics.drawable.Drawable mark=getContext().getDrawable(R.drawable.ic_screen_capture_mark);if(mark!=null){mark=mark.mutate();mark.setTint(color);mark.setBounds(0,0,24,24);mark.draw(canvas);}}
+                case "screenshot" -> drawMark(canvas,R.drawable.ic_screen_capture_mark);
                 case "region" -> {
                     path.moveTo(12,20);path.lineTo(6,20);path.quadTo(3,20,3,17);path.lineTo(3,6);path.quadTo(3,3,6,3);path.lineTo(17,3);path.quadTo(20,3,20,6);path.lineTo(20,10);canvas.drawPath(path,p);
                     p.setStrokeWidth(1.6f);canvas.drawCircle(16,20,1.8f,p);canvas.drawCircle(21,20,1.8f,p);canvas.drawLine(15.5f,14.5f,19.8f,18.8f,p);canvas.drawLine(21.5f,14.5f,17.2f,18.8f,p);
@@ -267,14 +295,14 @@ final class Ui {
                     canvas.drawCircle(8,20,2.4f,p);canvas.drawCircle(16,20,2.4f,p);canvas.drawLine(7,11,14.3f,18.3f,p);canvas.drawLine(17,11,9.7f,18.3f,p);canvas.restore();
                     if(name.equals("auto_longshot")){canvas.drawLine(21,4,21,20,p);canvas.drawLine(18.5f,17,21,20,p);canvas.drawLine(21,20,23.5f,17,p);}
                 }
-                case "gif_record" -> {canvas.drawRoundRect(1.5f,5,17,20,3,3,p);p.setStyle(Paint.Style.FILL);p.setTextSize(6.4f);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextAlign(Paint.Align.CENTER);Paint.FontMetrics fm=p.getFontMetrics();canvas.drawText("GIF",9.25f,12.5f-(fm.ascent+fm.descent)/2,p);p.setTextAlign(Paint.Align.LEFT);p.setStyle(Paint.Style.STROKE);path.moveTo(17,10);path.lineTo(22,7);path.quadTo(23,6.5f,23,8);path.lineTo(23,17);path.quadTo(23,18.5f,22,18);path.lineTo(17,15);canvas.drawPath(path,p);}
-                case "tool_sliders" -> {android.graphics.drawable.Drawable mark=getContext().getDrawable(R.drawable.ic_sliders_horizontal);if(mark!=null){mark=mark.mutate();mark.setTint(color);mark.setBounds(0,0,24,24);mark.draw(canvas);}}
-                case "quick_settings", "quick_manage", "manage_quick" -> {for(int y:new int[]{5,12,19})canvas.drawLine(3,y,21,y,p);p.setStyle(Paint.Style.FILL);canvas.drawCircle(17,5,2.5f,p);canvas.drawCircle(7,12,2.5f,p);canvas.drawCircle(16,19,2.5f,p);}
-                case "menu" -> {for(int y:new int[]{5,12,19})canvas.drawLine(3,y,21,y,p);p.setStyle(Paint.Style.FILL);canvas.drawCircle(6,5,2.5f,p);canvas.drawCircle(18,19,2.5f,p);}
+                case "gif_record" -> {canvas.drawRoundRect(1.5f,5,17,20,3,3,p);p.setStyle(Paint.Style.FILL);p.setTextSize(6.4f);p.setTypeface(BOLD);p.setTextAlign(Paint.Align.CENTER);canvas.drawText("GIF",9.25f,12.5f-(p.ascent()+p.descent())/2,p);p.setTextAlign(Paint.Align.LEFT);p.setStyle(Paint.Style.STROKE);path.moveTo(17,10);path.lineTo(22,7);path.quadTo(23,6.5f,23,8);path.lineTo(23,17);path.quadTo(23,18.5f,22,18);path.lineTo(17,15);canvas.drawPath(path,p);}
+                case "tool_sliders" -> drawMark(canvas,R.drawable.ic_sliders_horizontal);
+                case "quick_settings", "quick_manage", "manage_quick" -> {for(int y=5;y<=19;y+=7)canvas.drawLine(3,y,21,y,p);p.setStyle(Paint.Style.FILL);canvas.drawCircle(17,5,2.5f,p);canvas.drawCircle(7,12,2.5f,p);canvas.drawCircle(16,19,2.5f,p);}
+                case "menu" -> {for(int y=5;y<=19;y+=7)canvas.drawLine(3,y,21,y,p);p.setStyle(Paint.Style.FILL);canvas.drawCircle(6,5,2.5f,p);canvas.drawCircle(18,19,2.5f,p);}
                 case "gesture_tap", "gesture_double", "gesture_hold" -> {
                     path.moveTo(8,17);path.lineTo(8,9);path.cubicTo(8,5.5f,12,5.5f,12,9);path.lineTo(12,14);path.lineTo(15,12);path.quadTo(16,11.5f,17,13);path.lineTo(20,16);path.quadTo(21,17,19,21);path.lineTo(11,21);path.lineTo(6,17);path.quadTo(4,14,6,14);path.close();canvas.drawPath(path,p);
                     if(name.equals("gesture_hold")){canvas.drawCircle(18,5,3.5f,p);canvas.drawLine(18,3,18,5,p);canvas.drawLine(18,5,20,5,p);}
-                    else{canvas.drawLine(3,7,1.5f,6,p);canvas.drawLine(5,3,4,1.5f,p);if(name.equals("gesture_double")){p.setStyle(Paint.Style.FILL);p.setTextSize(7);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));canvas.drawText("2",15,7,p);}else canvas.drawLine(12,3,13,1.5f,p);}
+                    else{canvas.drawLine(3,7,1.5f,6,p);canvas.drawLine(5,3,4,1.5f,p);if(name.equals("gesture_double")){p.setStyle(Paint.Style.FILL);p.setTextSize(7);p.setTypeface(BOLD);canvas.drawText("2",15,7,p);}else canvas.drawLine(12,3,13,1.5f,p);}
                 }
                 case "status_pause" -> {p.setStyle(Paint.Style.FILL);canvas.drawRoundRect(5,4,10,20,1.4f,1.4f,p);canvas.drawRoundRect(14,4,19,20,1.4f,1.4f,p);}
                 case "status_play" -> {p.setStyle(Paint.Style.FILL);path.moveTo(7,4);path.quadTo(5,3,5,6);path.lineTo(5,18);path.quadTo(5,21,8,19);path.lineTo(20,13);path.quadTo(22,12,20,10.5f);path.close();canvas.drawPath(path,p);}
@@ -285,7 +313,7 @@ final class Ui {
                 case "play" -> {path.moveTo(7,4);path.lineTo(20,12);path.lineTo(7,20);path.close();canvas.drawPath(path,p);}
                 case "stop" -> {p.setStyle(Paint.Style.FILL);canvas.drawRoundRect(6,6,18,18,2,2,p);}
                 case "full_screen" -> {p.setStrokeWidth(2.6f);path.moveTo(4,9);path.lineTo(4,4);path.lineTo(9,4);path.moveTo(15,4);path.lineTo(20,4);path.lineTo(20,9);path.moveTo(20,15);path.lineTo(20,20);path.lineTo(15,20);path.moveTo(9,20);path.lineTo(4,20);path.lineTo(4,15);canvas.drawPath(path,p);}
-                case "move_area" -> {var mark=getContext().getDrawable(R.drawable.ic_move_area).mutate();mark.setTint(color);mark.setBounds(0,0,24,24);mark.draw(canvas);}
+                case "move_area" -> drawMark(canvas,R.drawable.ic_move_area);
                 case "resolution" -> {p.setStrokeWidth(1.7f);canvas.drawRect(2,5,22,19,p);canvas.save();canvas.clipRect(4,8,20,16);for(int x=-8;x<26;x+=4)canvas.drawLine(x,17,x+10,7,p);canvas.restore();}
                 case "watermark" -> {canvas.drawRoundRect(3,4,21,20,2.5f,2.5f,p);canvas.drawLine(8,9,16,9,p);canvas.drawLine(12,9,12,16,p);}
                 case "audio" -> {canvas.drawRoundRect(9,3,15,14,3,3,p);canvas.drawArc(6,7,18,18,0,180,false,p);canvas.drawLine(12,18,12,22,p);}
@@ -302,13 +330,13 @@ final class Ui {
                     canvas.drawArc(6,9,11.5f,15,48,264,false,p);
                     canvas.drawArc(13,9,18.5f,15,48,264,false,p);
                 }
-                case "translate" -> {android.graphics.drawable.Drawable mark=getContext().getDrawable(R.drawable.ic_translate_mark);if(mark!=null){mark=mark.mutate();mark.setTint(color);mark.setBounds(0,0,24,24);mark.draw(canvas);}}
+                case "translate" -> drawMark(canvas,R.drawable.ic_translate_mark);
                 case "translation_swap" -> {p.setStrokeWidth(2.1f);canvas.drawLine(6,9,18,9,p);canvas.drawLine(18,9,14.5f,5.5f,p);int ink=p.getColor();p.setColor(Ui.dark?Ui.MUTED:0xFF759682);canvas.drawLine(18,15,6,15,p);canvas.drawLine(6,15,9.5f,18.5f,p);p.setColor(ink);}
                 case "down_chevron" -> {canvas.drawLine(4,8,12,16,p);canvas.drawLine(12,16,20,8,p);}
                 case "menu_manage" -> {canvas.drawLine(4,8,20,8,p);canvas.drawLine(8,5.5f,8,10.5f,p);canvas.drawLine(4,16,20,16,p);canvas.drawLine(16,13.5f,16,18.5f,p);}
                 case "open_leaf" -> {path.moveTo(12,13.5f);path.lineTo(12,7);path.moveTo(12,10.5f);path.cubicTo(8,10.5f,7,7.2f,7,5.2f);path.cubicTo(10.2f,5.2f,12,7.5f,12,10.5f);path.close();path.moveTo(12,9);path.cubicTo(15.5f,9,17,6.2f,17,4.2f);path.cubicTo(13.8f,4.2f,12,6.5f,12,9);path.close();path.moveTo(6.5f,13.5f);path.lineTo(17.5f,13.5f);path.moveTo(8,13.5f);path.lineTo(9.4f,19.5f);path.quadTo(9.6f,20.4f,10.6f,20.4f);path.lineTo(13.4f,20.4f);path.quadTo(14.4f,20.4f,14.6f,19.5f);path.lineTo(16,13.5f);canvas.drawPath(path,p);}
                 case "swap" -> {canvas.drawLine(4,8,20,8,p);canvas.drawLine(15,3,20,8,p);canvas.drawLine(20,8,15,13,p);canvas.drawLine(4,16,20,16,p);canvas.drawLine(4,16,9,21,p);canvas.drawLine(4,16,9,11,p);}
-                case "fps" -> {path.moveTo(2,6);path.lineTo(2,2);path.lineTo(22,2);path.lineTo(22,6);path.moveTo(2,18);path.lineTo(2,22);path.lineTo(22,22);path.lineTo(22,18);canvas.drawPath(path,p);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(10);p.setStyle(Paint.Style.FILL);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));canvas.drawText("FPS",12,16,p);p.setTextAlign(Paint.Align.LEFT);}
+                case "fps" -> {path.moveTo(2,6);path.lineTo(2,2);path.lineTo(22,2);path.lineTo(22,6);path.moveTo(2,18);path.lineTo(2,22);path.lineTo(22,22);path.lineTo(22,18);canvas.drawPath(path,p);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(10);p.setStyle(Paint.Style.FILL);p.setTypeface(BOLD);canvas.drawText("FPS",12,16,p);p.setTextAlign(Paint.Align.LEFT);}
                 case "bitrate" -> {canvas.drawRect(2,2,22,22,p);p.setStyle(Paint.Style.FILL);canvas.drawRect(6,13,8,19,p);canvas.drawRect(11,9,13,19,p);canvas.drawRect(16,5,18,19,p);}
                 case "notes" -> {canvas.drawRoundRect(4,3,20,21,3,3,p);canvas.drawLine(8,8,16,8,p);canvas.drawLine(8,12,16,12,p);canvas.drawLine(8,16,13,16,p);}
                 case "browser" -> {canvas.drawCircle(12,12,9,p);canvas.drawOval(8,3,16,21,p);canvas.drawLine(3,12,21,12,p);}
@@ -322,7 +350,7 @@ final class Ui {
                 case "crop" -> {path.moveTo(5,2);path.lineTo(5,19);path.lineTo(22,19);path.moveTo(2,5);path.lineTo(19,5);path.lineTo(19,22);canvas.drawPath(path,p);canvas.drawLine(5,19,22,2,p);}
                 case "line" -> canvas.drawLine(4,20,20,4,p);
                 case "arrow" -> {canvas.drawLine(4,20,20,4,p);canvas.drawLine(11,4,20,4,p);canvas.drawLine(20,4,20,13,p);}
-                case "number" -> {canvas.drawCircle(12,12,9,p);p.setStyle(Paint.Style.FILL);p.setTextSize(13);p.setTextAlign(Paint.Align.CENTER);Paint.FontMetrics fm=p.getFontMetrics();canvas.drawText("1",12,12-(fm.ascent+fm.descent)/2,p);p.setTextAlign(Paint.Align.LEFT);}
+                case "number" -> {canvas.drawCircle(12,12,9,p);p.setStyle(Paint.Style.FILL);p.setTextSize(13);p.setTextAlign(Paint.Align.CENTER);canvas.drawText("1",12,12-(p.ascent()+p.descent())/2,p);p.setTextAlign(Paint.Align.LEFT);}
                 case "mosaic" -> {for(int i=0;i<3;i++)for(int j=0;j<3;j++){p.setStyle((i+j)%2==0?Paint.Style.FILL:Paint.Style.STROKE);canvas.drawRect(3+i*6,3+j*6,9+i*6,9+j*6,p);}}
                 case "rotate" -> {path.moveTo(5,20);path.lineTo(5,11);path.cubicTo(5,7.7f,7.7f,5,11,5);path.lineTo(21,5);path.moveTo(17,1);path.lineTo(21,5);path.lineTo(17,9);canvas.drawPath(path,p);}
                 case "mirror_h", "mirror_v" -> {if(name.equals("mirror_v"))canvas.rotate(90,12,12);canvas.drawLine(12,2,12,22,p);path.moveTo(9,5);path.lineTo(3,19);path.lineTo(9,19);path.close();canvas.drawPath(path,p);path.reset();path.moveTo(15,5);path.lineTo(21,19);path.lineTo(15,19);path.close();canvas.drawPath(path,p);}

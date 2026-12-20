@@ -17,7 +17,7 @@ final class BrowserImeChecks {
         try {
             java.lang.reflect.Field browserField = FloatService.class.getDeclaredField("browser");
             browserField.setAccessible(true);
-            Object browser = browserField.get(FloatService.instance);
+            Object browser = browserField.get(FloatService.current());
             View root = (View) field(browser, "root");
             WindowManager.LayoutParams params = (WindowManager.LayoutParams) field(browser, "params");
             WindowManager manager = (WindowManager) field(browser, "wm");

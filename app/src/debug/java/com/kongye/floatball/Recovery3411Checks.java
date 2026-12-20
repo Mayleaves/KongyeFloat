@@ -39,8 +39,8 @@ final class Recovery3411Checks {
                 .put("enabled", UpdateRestoreReceiver.enabled(context))
                 .put("pending", Prefs.of(context).getBoolean("ball_update_restore_pending", false))
                 .put("accessibility", AccessibilityAccess.state(context).name()).put("checks", checks);
-        if (FloatService.instance != null) {
-            View ball = (View)V126Checks.get(FloatService.instance, "ball");
+        if (FloatService.current() != null) {
+            View ball = (View)V126Checks.get(FloatService.current(), "ball");
             report.put("attached", ball != null && ball.isAttachedToWindow());
         }
         Prefs.of(context).edit().putString("qa_recovery3411", report.toString()).commit();

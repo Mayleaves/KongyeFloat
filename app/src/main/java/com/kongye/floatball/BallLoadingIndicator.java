@@ -1,7 +1,5 @@
 package com.kongye.floatball;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
@@ -26,7 +24,7 @@ final class BallLoadingIndicator extends View {
     private ValueAnimator spinner;
     private float phase;
     private long shownAt;
-    private boolean loading, suppressed;
+    private boolean loading, suppressed, visibleToUser;
 
     BallLoadingIndicator(Context c, boolean customArt) {
         super(c);
@@ -58,21 +56,20 @@ final class BallLoadingIndicator extends View {
         loading = active;
         main.removeCallbacks(delayedHide);
         if (active) {
+            if (suppressed) return;
             shownAt = SystemClock.uptimeMillis();
             animate().cancel();
-            if (!suppressed) setVisibility(VISIBLE);
+            setVisibility(VISIBLE);
             startSpinner();
-            if (!suppressed) {
-                if (ValueAnimator.areAnimatorsEnabled()) {
-                    animate().alpha(1f).setDuration(80).setListener(null).start();
-                } else {
-                    setAlpha(1f);
-                }
+            if (visibleToUser && ValueAnimator.areAnimatorsEnabled()) {
+                animate().alpha(1f).setDuration(80).start();
+            } else {
+                setAlpha(1f);
             }
         } else {
             long elapsed = SystemClock.uptimeMillis() - shownAt;
             long remaining = MIN_VISIBLE_MS - elapsed;
-            if (!suppressed && getVisibility() == VISIBLE && remaining > 0 && ValueAnimator.areAnimatorsEnabled()) {
+            if (visibleToUser && remaining > 0 && ValueAnimator.areAnimatorsEnabled()) {
                 main.postDelayed(delayedHide, remaining);
             } else {
                 hideNow();
@@ -83,26 +80,22 @@ final class BallLoadingIndicator extends View {
     private void hideNow() {
         if (loading) return;
         animate().cancel();
-        if (getVisibility() != VISIBLE || !ValueAnimator.areAnimatorsEnabled()) {
+        if (!visibleToUser || !ValueAnimator.areAnimatorsEnabled()) {
             stopImmediate();
             return;
         }
-        animate().alpha(0f).setDuration(180).setListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) {
-                if (!loading) stopImmediate();
-            }
+        animate().alpha(0f).setDuration(180).withEndAction(() -> {
+            if (!loading) stopImmediate();
         }).start();
     }
 
     void setSuppressed(boolean hidden) {
         if (suppressed == hidden) return;
         suppressed = hidden;
-        main.removeCallbacks(delayedHide);
-        animate().cancel();
         if (hidden) {
-            setVisibility(GONE);
-            setAlpha(0f);
+            stopImmediate();
         } else if (loading) {
+            shownAt = SystemClock.uptimeMillis();
             setVisibility(VISIBLE);
             setAlpha(1f);
             startSpinner();
@@ -118,12 +111,14 @@ final class BallLoadingIndicator extends View {
     }
 
     private void startSpinner() {
+        if (!visibleToUser || suppressed || !loading) return;
         if (!ValueAnimator.areAnimatorsEnabled()) {
+            stopSpinner();
             phase = 0.25f;
             invalidate();
             return;
         }
-        if (spinner != null && spinner.isRunning()) return;
+        if (spinner != null && spinner.isStarted()) return;
         stopSpinner();
         spinner = ValueAnimator.ofFloat(0f, 1f);
         spinner.setDuration(1050);
@@ -144,15 +139,27 @@ final class BallLoadingIndicator extends View {
         }
     }
 
-    @Override protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        if (loading && !suppressed) startSpinner();
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        visibleToUser = visible;
+        if (visible) startSpinner();
+        else pauseIndicator();
     }
 
-    @Override protected void onDetachedFromWindow() {
+    private void pauseIndicator() {
+        // A parent can hide the ball during either fade or the minimum display time.
         main.removeCallbacks(delayedHide);
         animate().cancel();
         stopSpinner();
+        if (getVisibility() == VISIBLE) {
+            setAlpha(loading && !suppressed ? 1f : 0f);
+            if (!loading || suppressed) setVisibility(GONE);
+        }
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        visibleToUser = false;
+        pauseIndicator();
         super.onDetachedFromWindow();
     }
 

@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
@@ -23,6 +24,11 @@ final class AdSkipController {
     private int contentWindow = -1;
     private long started;
     private boolean scanning;
+    private int launchWindow = -1;
+    private int entryWindow = -1;
+    private long entryAt;
+    private boolean waitingForReplacement, contentUpdated;
+    private AccessibilityNodeInfo awaiting;
     private AccessibilityNodeInfo previous;
     private Rect previousBounds;
     private String previousTarget;
@@ -44,10 +50,24 @@ final class AdSkipController {
 
     void settingsChanged() {
         // A switch change is not an app launch.
+        entryWindow = -1;
         stop();
     }
 
+    void activity(String pkg, String name, int windowId) {
+        boolean entry = AdSkipPolicy.taobaoEntry(pkg, name)
+                || ("com.kongye.comicad.fixture".equals(pkg)
+                    && "com.kongye.fixture.AdActivity".equals(name) && debug());
+        entryWindow = entry ? windowId : -1;
+        entryAt = SystemClock.uptimeMillis();
+        if (waitingForReplacement && entryWindow != launchWindow) finish("left-entry");
+        if (entry && debug()) Log.d("KongyeAdSkip", pkg + " entry-window=" + windowId);
+    }
+
     void contentChanged(CharSequence source, int windowId) {
+        windowChanged(source, windowId);
+        if (waitingForReplacement && source != null && foreground.contentEquals(source)
+                && windowId == launchWindow) contentUpdated = true;
         // Some launchers coalesce state changes. Sample once per window, not per animation frame.
         if (source == null || windowId < 0 || windowId == contentWindow
                 || service.getPackageName().contentEquals(source) || "com.android.systemui".contentEquals(source)) return;
@@ -55,16 +75,53 @@ final class AdSkipController {
         foreground(source.toString());
     }
 
+    void windowChanged(CharSequence source, int windowId) {
+        if (!waitingForReplacement || source == null || !foreground.contentEquals(source)
+                || windowId < 0 || windowId == launchWindow) return;
+        // A delayed event can refer to the launch preview that has already gone.
+        // Never let that event qualify the next tree as changed.
+        AccessibilityNodeInfo live = applicationRoot();
+        try {
+            if (debug()) trace("other-window=" + windowId + " focused=" + (live == null ? -1 : live.getWindowId()));
+            if (!matches(live)) finish("replacement-window-changed");
+        } finally { if (live != null) live.recycle(); }
+    }
+
     void scrolled(CharSequence source) {
-        if (scanning && source != null && foreground.contentEquals(source)) finish("scroll");
+        cancelInteraction(source, "scroll");
+    }
+
+    void clicked(AccessibilityEvent event) {
+        if (!scanning && hint.isEmpty()) return;
+        // Ignore only the acknowledgement of our own click, so an ignored first click can retry.
+        if (attempts.attempted() && event.getWindowId() == launchWindow && previous != null) {
+            AccessibilityNodeInfo source = event.getSource();
+            if (source != null) {
+                try { if (previous.equals(source)) return; }
+                finally { source.recycle(); }
+            }
+        }
+        cancelInteraction(event.getPackageName(), "interaction");
+    }
+
+    private void cancelInteraction(CharSequence source, String reason) {
+        if (source == null) return;
+        if (!hint.isEmpty() && hint.contentEquals(source)) {
+            // A tap can arrive before the new application's root has been resolved.
+            foreground = hint;
+            if (debug()) trace("before-confirm-" + reason);
+            stop();
+        } else if (scanning && foreground.contentEquals(source)) finish(reason);
     }
 
     void foreground(String pkg) {
         if (pkg == null || pkg.isEmpty() || pkg.equals(foreground) || pkg.equals(hint)
                 || !Prefs.of(service).getBoolean("ad_skip_enabled", false)) return;
         // Event metadata can precede the focused application by several frames.
+        if (scanning) finish("foreground-change");
         main.removeCallbacks(resolve);
         hint = pkg;
+        if (debug()) Log.d("KongyeAdSkip", pkg + " await-window");
         probes = 0;
         main.postDelayed(resolve, 100);
     }
@@ -78,7 +135,8 @@ final class AdSkipController {
                     String pkg = hint;
                     stop();
                     foreground = pkg;
-                    if (allowed(pkg)) {
+                    if (root.getWindowId() >= 0 && allowed(pkg)) {
+                        launchWindow = root.getWindowId();
                         started = SystemClock.uptimeMillis();
                         scanning = true;
                         trace("start");
@@ -89,10 +147,13 @@ final class AdSkipController {
             } finally { root.recycle(); }
         }
         if (++probes < 6) main.postDelayed(resolve, 200);
-        else { trace("unconfirmed-foreground"); hint = ""; }
+        else {
+            if (debug()) Log.d("KongyeAdSkip", hint + " unconfirmed-foreground");
+            hint = "";
+        }
     }
 
-    void screenOff() { stop(); foreground = ""; contentWindow = -1; }
+    void screenOff() { stop(); foreground = ""; contentWindow = -1; entryWindow = -1; }
 
     private boolean ready() {
         KeyguardManager lock = service.getSystemService(KeyguardManager.class);
@@ -122,33 +183,68 @@ final class AdSkipController {
 
     private void scan() {
         if (!ready() || !enabled(foreground) || !inTime()) { finish("end"); return; }
+        long elapsed = SystemClock.uptimeMillis() - started;
+        if (waitingForReplacement && !AdSkipPolicy.replacementInTime(elapsed, previous != null)) {
+            finish("home-settled");
+            return;
+        }
         AccessibilityNodeInfo root = applicationRoot();
         try {
-            if (!matches(root)) {
-                if (previous != null) { finish("lost-window"); return; }
-            } else {
-                try (AdSkipTree tree = new AdSkipTree(foreground, root)) {
-                    tree.inspect(root);
-                    if (debug() && tree.target != null) {
-                        debugCandidate = foreground + "|" + tree.target.getWindowId() + "|" + tree.bounds().toShortString();
-                        trace("candidate " + debugCandidate);
-                    }
-                    if (tree.rejection != null) {
-                        trace(tree.rejection);
-                        if (previous != null || tree.target != null || tree.rejection.equals("protected-page")
-                                || tree.rejection.equals("input") || tree.rejection.equals("large-tree")
-                                || tree.rejection.equals("scroll-or-web")) {
-                            finish("unsafe");
-                            return;
-                        }
-                    } else if (tree.target == null) {
-                        if (previous != null) { finish("disappeared"); return; }
-                    } else if (!observe(tree, root)) return;
+            if (!matches(root)) { finish("lost-window"); return; }
+            if (waitingForReplacement && previous == null && !contentUpdated) {
+                main.postDelayed(scan, 400);
+                return;
+            }
+            contentUpdated = false;
+            try (AdSkipTree tree = new AdSkipTree(foreground, root)) {
+                tree.inspect(root);
+                if (debug() && tree.target != null) {
+                    debugCandidate = foreground + "|" + tree.target.getWindowId() + "|" + tree.bounds().toShortString();
+                    trace("candidate " + debugCandidate);
                 }
+                if (awaiting != null && !awaiting.equals(tree.target)) {
+                    finish("pending-target-changed");
+                    return;
+                }
+                // A resumed home feed may be replaced by a splash within the same window.
+                // Keep no candidate from the feed. Only inspect a fresh, changed tree.
+                if (tree.rejectedFeed() && AdSkipPolicy.canInspectHome(elapsed,
+                        entryWindow == launchWindow && entryAt >= started - 1500,
+                        waitingForReplacement, previous != null || awaiting != null || tree.target != null)
+                        && AdSkipTree.noSkipOnFeed(root)) {
+                    if (!waitingForReplacement) trace("waiting-for-splash");
+                    waitingForReplacement = true;
+                    main.postDelayed(scan, 400);
+                    return;
+                }
+                if (waitingForReplacement && tree.target != null
+                        && (!tree.hasAdMarker() || tree.seconds() <= 1)) {
+                    finish("replacement-lacks-evidence");
+                    return;
+                }
+                if (previous == null && AdSkipTree.PENDING_EVIDENCE.equals(tree.rejection)) {
+                    // A timer and a separate ad badge can load in either order. This frame
+                    // cannot count as one of the two required fully confirmed observations.
+                    if (awaiting == null) {
+                        awaiting = AccessibilityNodeInfo.obtain(tree.target);
+                        trace(tree.rejection);
+                    }
+                } else if (tree.rejection != null) {
+                    trace(tree.rejection);
+                    if (previous != null || tree.target != null || tree.rejection.equals("protected-page")
+                            || tree.rejection.equals("input") || tree.rejection.equals("large-tree")
+                            || tree.rejection.equals("scroll-or-web")) {
+                        finish("unsafe");
+                        return;
+                    }
+                } else if (tree.target == null) {
+                    if (previous != null) { finish("disappeared"); return; }
+                } else if (!observe(tree, root)) return;
             }
         } finally { if (root != null) root.recycle(); }
         long age = SystemClock.uptimeMillis() - started;
-        main.postDelayed(scan, previous != null ? 220 : age < 2000 ? 300 : 650);
+        // Allow a queued click event (notificationTimeout 250 ms) to cancel a same-window transition.
+        main.postDelayed(scan, previous != null ? 320 : age < 2000 ? 300 : 650);
     }
 
     private boolean sameNode(AdSkipTree tree) {
@@ -174,6 +270,7 @@ final class AdSkipController {
         if (!sameNode(tree)) { finish("changed-target"); return false; }
         previousSeconds = tree.seconds();
         if (!previousBounds.equals(tree.bounds())) {
+            if (waitingForReplacement) { finish("replacement-moved"); return false; }
             if (attempts.attempted()) { finish("moved-after-click"); return false; }
             previousBounds = tree.bounds();
             trace("settling");
@@ -192,25 +289,38 @@ final class AdSkipController {
             }
             previousSeconds = tree.seconds();
             if (!previousBounds.equals(tree.bounds())) {
+                if (waitingForReplacement) { finish("replacement-moved"); return false; }
                 if (attempts.attempted()) { finish("moved-after-click"); return false; }
                 previousBounds = tree.bounds();
                 trace("settling-at-recheck");
                 return true;
             }
-            if (attempts.attempted() && previousSeconds <= 1) { finish("near-expiry"); return false; }
+            if (waitingForReplacement && !AdSkipPolicy.replacementInTime(
+                    SystemClock.uptimeMillis() - started, true)) {
+                finish("late-replacement");
+                return false;
+            }
+            if ((waitingForReplacement || attempts.attempted()) && previousSeconds <= 1) {
+                finish("near-expiry");
+                return false;
+            }
             attempts.record(previousTarget, SystemClock.uptimeMillis());
             boolean sent = tree.target.performAction(AccessibilityNodeInfo.ACTION_CLICK);
             if (debug()) {
                 trace("ACTION_CLICK accepted=" + sent);
                 if (sent) { debugClicks++; debugPackage = foreground; debugLabel = "skip"; }
             }
-            if (attempts.exhausted() || previousSeconds <= 1) { finish("attempt-limit"); return false; }
+            if (waitingForReplacement || attempts.exhausted() || previousSeconds <= 1) {
+                finish("attempt-limit");
+                return false;
+            }
             return true;
         } finally { if (live != null) live.recycle(); }
     }
 
     private boolean matches(AccessibilityNodeInfo root) {
-        return root != null && root.getPackageName() != null && foreground.contentEquals(root.getPackageName());
+        return root != null && root.getWindowId() == launchWindow && root.getPackageName() != null
+                && foreground.contentEquals(root.getPackageName());
     }
 
     private AccessibilityNodeInfo applicationRoot() {
@@ -238,8 +348,13 @@ final class AdSkipController {
 
     private void finish(String reason) {
         scanning = false;
+        waitingForReplacement = false;
+        contentUpdated = false;
+        launchWindow = -1;
         trace(reason);
         main.removeCallbacks(scan);
+        if (awaiting != null) awaiting.recycle();
+        awaiting = null;
         if (previous != null) previous.recycle();
         previous = null;
         attempts.reset();
