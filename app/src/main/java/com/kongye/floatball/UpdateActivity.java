@@ -38,7 +38,7 @@ public final class UpdateActivity extends Activity {
         resumeContent();
     }
     private void resumeContent(){
-        if(permissionPage){permissionPage=false;message=getPackageManager().canRequestPackageInstalls()?"安装权限已允许，点击安装更新继续。":"安装包已下载，可再次点击安装更新。";render();}
+        if(permissionPage){permissionPage=false;message=getPackageManager().canRequestPackageInstalls()?"安装权限已允许，点击安装更新继续。":"安装权限尚未开启，可再次前往设置。";render();}
         else if(dialogRoot==null||renderDeferred)render();
         else if(emblem!=null)emblem.active(true);
     }
@@ -81,11 +81,54 @@ public final class UpdateActivity extends Activity {
     private void install(){if(apk==null||!apk.isFile()){phase="available";message="安装包已失效，请重新下载。";render();return;}
         try{UpdateDownload.verify(this,apk);}catch(IOException e){phase="available";message=e.getMessage();apk=null;render();return;}
         if(!getPackageManager().canRequestPackageInstalls()){
-            new UiDialog(this).setTitle("允许安装更新").setMessage("安装包已下载。请在系统设置中允许空叶安装应用，然后返回这里继续安装。")
-                .setPositiveButton("前往设置",(d,w)->{try{permissionPage=true;startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}catch(RuntimeException e){permissionPage=false;Feedback.show(this,"无法打开安装权限设置");}}).setNegativeButton("稍后",null).show();return;
+            openInstallSettings();
+            return;
         }
         try{Uri uri=UpdateProvider.uri(apk);Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);intent.setClipData(ClipData.newRawUri("空叶更新安装包",uri));startActivity(intent);}catch(RuntimeException e){message="无法打开系统安装器，请稍后重试。";render();}
     }
+    private void openInstallSettings() {
+        try {
+            permissionPage = true;
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException unavailable) {
+            permissionPage = false;
+            Feedback.show(this, "无法打开安装权限设置");
+        }
+    }
+
+    private boolean needsInstallPermission() {
+        return phase.equals("ready") && !getPackageManager().canRequestPackageInstalls();
+    }
+
+    private LinearLayout installPermissionCard() {
+        LinearLayout card = card();
+        card.setContentDescription("安装更新授权说明");
+        LinearLayout state = Ui.row(this);
+        state.addView(Ui.icon(this, "check", ink, 16));
+        TextView verified = copy("安装包已下载并校验", 11, muted, false);
+        Ui.pad(verified, 6, 0, 0, 0);
+        state.addView(verified, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(state);
+        Ui.gap(card, 18);
+        card.addView(copy("允许空叶安装更新", 19, ink, true));
+        Ui.gap(card, 10);
+        TextView description = copy("还需开启安装权限。完成后返回空叶，即可继续安装。", 13, muted, false);
+        description.setLineSpacing(dp(4), 1);
+        card.addView(description, new LinearLayout.LayoutParams(-1, -2));
+        Ui.gap(card, 18);
+        LinearLayout guide = Ui.row(this);
+        guide.setBackground(Ui.bg(tint, 12, this));
+        Ui.pad(guide, 12, 12, 12, 12);
+        guide.addView(Ui.icon(this, "settings", ink, 18));
+        TextView instruction = copy("在系统设置中允许安装应用", 12, ink, false);
+        Ui.pad(instruction, 10, 0, 0, 0);
+        instruction.setLineSpacing(dp(3), 1);
+        guide.addView(instruction, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(guide, new LinearLayout.LayoutParams(-1, -2));
+        return card;
+    }
+
     private int ink,muted,tint,surface,border,accent,background;
     private TextView copy(String value,float size,int color,boolean bold){return Ui.text(this,value,size,color,bold);}
     private LinearLayout card(){LinearLayout box=Ui.column(this);Ui.pad(box,16,14,16,14);android.graphics.drawable.GradientDrawable frame=Ui.bg(surface,18,this);frame.setStroke(dp(.7f),border);box.setBackground(frame);return box;}
@@ -100,9 +143,14 @@ public final class UpdateActivity extends Activity {
         renderDeferred=false;
         ThemePolicy.apply(this);
         ink=Ui.dark?0xFFE6F0E8:0xFF233B2C;muted=Ui.dark?0xFF93AA9B:0xFF5D7464;tint=Ui.dark?0xFF25392D:0xFFE7EFE0;surface=Ui.dark?0xFF25392D:android.graphics.Color.WHITE;border=Ui.dark?0xFF354A3C:0xFFDFEAE0;accent=Ui.dark?0xFFB4D398:0xFF85A867;background=Ui.dark?0xFF1B2A21:0xFFF8FAF5;
+        boolean permissionRequired = needsInstallPermission();
         boolean newer=release!=null&&release.comparison>0;LinearLayout content=Ui.column(this);content.setContentDescription("应用内更新弹窗");Ui.pad(content,20,20,20,22);
-        LinearLayout header=Ui.row(this);emblem=new UpdatePulseView(this,tint,accent,ink);header.addView(emblem,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView title=copy("检查更新",18,ink,true);Ui.pad(title,4,0,0,0);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));if(release!=null){TextView status=Ui.centeredText(this,newer?"🎉 发现新版本":ahead()?"高于公开版":"✓ 已是最新版本",10,newer?0xFF9D5718:0xFF2D653B,true);status.setBackground(Ui.bg(newer?0xFFFFF1C1:0xFFE2F2D8,18,this));Ui.pad(status,8,6,8,6);header.addView(status,new LinearLayout.LayoutParams(-2,-2));}content.addView(header);Ui.gap(content,12);View line=new View(this);line.setBackgroundColor(border);content.addView(line,new LinearLayout.LayoutParams(-1,dp(.7f)));Ui.gap(content,18);
-        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);LinearLayout body=Ui.column(this);scroll.addView(body);LinearLayout versions=card();versions.setContentDescription("更新版本对比");LinearLayout versionRow=Ui.row(this);
+        LinearLayout header=Ui.row(this);emblem=new UpdatePulseView(this,tint,accent,ink);header.addView(emblem,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView title=copy(permissionRequired?"安装更新":"检查更新",18,ink,true);Ui.pad(title,4,0,0,0);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));if(release!=null){TextView status=Ui.centeredText(this,permissionRequired?"待授权":newer?"🎉 发现新版本":ahead()?"高于公开版":"✓ 已是最新版本",10,newer?0xFF9D5718:0xFF2D653B,true);status.setBackground(Ui.bg(newer?0xFFFFF1C1:0xFFE2F2D8,18,this));Ui.pad(status,8,6,8,6);header.addView(status,new LinearLayout.LayoutParams(-2,-2));}content.addView(header);Ui.gap(content,12);View line=new View(this);line.setBackgroundColor(border);content.addView(line,new LinearLayout.LayoutParams(-1,dp(.7f)));Ui.gap(content,18);
+        ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);LinearLayout body=Ui.column(this);scroll.addView(body);
+        if (permissionRequired) {
+            body.addView(installPermissionCard());
+        } else {
+        LinearLayout versions=card();versions.setContentDescription("更新版本对比");LinearLayout versionRow=Ui.row(this);
         if(phase.equals("current")){
             Ui.pad(versions,12,12,12,12);currentColumn(versionRow,"当前安装版本",version(),true,release!=null&&release.comparison<0);View gap=new View(this);versionRow.addView(gap,new LinearLayout.LayoutParams(dp(10),1));currentColumn(versionRow,"公开稳定版本",release==null?"—":release.latest,false,false);
         }else{
@@ -124,8 +172,9 @@ public final class UpdateActivity extends Activity {
             notes.addView(summary,new LinearLayout.LayoutParams(-1,-2));
             body.addView(notes);
         }
+        }
         progress=null;bar=null;
-        if(!phase.equals("current")&&(!phase.equals("available")||!message.equals("发现新版本，可直接下载安装。"))){
+        if(!permissionRequired&&!phase.equals("current")&&(!phase.equals("available")||!message.equals("发现新版本，可直接下载安装。"))){
             Ui.gap(body,14);TextView status=copy(message,12,muted,false);status.setContentDescription("更新状态："+message);status.setLineSpacing(dp(3),1);body.addView(status);
         }
         if(phase.equals("checking")){Ui.gap(body,14);ProgressBar busy=new ProgressBar(this);busy.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));body.addView(busy,new LinearLayout.LayoutParams(dp(26),dp(26)));}
@@ -141,7 +190,7 @@ public final class UpdateActivity extends Activity {
         Ui.pad(history,2,0,8,0);
         actions.addView(history,new LinearLayout.LayoutParams(0,dp(42),1));
         if(phase.equals("available")&&newer&&release.downloadable()||phase.equals("ready")||phase.equals("error")||phase.equals("downloading")){
-            boolean downloading=phase.equals("downloading");if(downloading){TextView cancel=action("取消下载",false,this::cancelDownload);Ui.pad(cancel,12,0,12,0);actions.addView(cancel,new LinearLayout.LayoutParams(-2,dp(42)));}String label=phase.equals("ready")?"安装更新":phase.equals("error")?"重试":downloading?"下载中":"立即下载";Runnable run=phase.equals("ready")?this::install:phase.equals("error")?this::check:this::download;TextView primary=action(label,true,run);Ui.pad(primary,14,0,14,0);primary.setEnabled(!downloading);LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(-2,dp(42));at.leftMargin=dp(8);actions.addView(primary,at);
+            boolean downloading=phase.equals("downloading");if(downloading){TextView cancel=action("取消下载",false,this::cancelDownload);Ui.pad(cancel,12,0,12,0);actions.addView(cancel,new LinearLayout.LayoutParams(-2,dp(42)));}String label=permissionRequired?"前往设置":phase.equals("ready")?"安装更新":phase.equals("error")?"重试":downloading?"下载中":"立即下载";Runnable run=phase.equals("ready")?this::install:phase.equals("error")?this::check:this::download;TextView primary=action(label,true,run);Ui.pad(primary,14,0,14,0);primary.setEnabled(!downloading);LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(-2,dp(42));at.leftMargin=dp(8);actions.addView(primary,at);
         }else {TextView close=action("我知道了",false,this::finish);if(phase.equals("current")){close.setTextColor(ink);close.setBackground(Ui.ripple(this,Ui.dark?tint:0xFFDCE8D2,16));}actions.addView(close,new LinearLayout.LayoutParams(dp(118),dp(42)));}content.addView(actions);
         showModal(content);
     }
