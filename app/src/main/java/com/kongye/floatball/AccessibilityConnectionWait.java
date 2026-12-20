@@ -2,6 +2,7 @@ package com.kongye.floatball;
 
 /** Allows an initial system bind, but does not describe a lost connection as pending forever. */
 final class AccessibilityConnectionWait {
+    private static final long BIND_GRACE_MS = 8_000;
     private long waitingSince = -1;
     private boolean wasConnected;
 
@@ -13,7 +14,12 @@ final class AccessibilityConnectionWait {
         }
         if (wasConnected) return true;
         if (waitingSince < 0) waitingSince = now;
-        return now - waitingSince >= 8000;
+        return remaining(now) == 0;
+    }
+
+    long remaining(long now) {
+        if (waitingSince < 0 || wasConnected) return 0;
+        return Math.max(0, BIND_GRACE_MS - (now - waitingSince));
     }
 
     void reset() {

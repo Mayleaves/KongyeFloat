@@ -75,13 +75,51 @@ public class AssistService extends AccessibilityService {
         info.eventTypes = enabled ? info.eventTypes | click : info.eventTypes & ~click;
         setServiceInfo(info);
     }
-    public static AssistService instance;static volatile String foregroundPackage="";
-    @Override protected void onServiceConnected(){super.onServiceConnected();instance=this;updateClickEvents();OverlayWindows.refreshAll();UpdateRestoreReceiver.resumeIfEnabled(this);MainActivity.accessibilityChanged();AccessibilityAccess.connected(this);adLifecycle.postDelayed(refreshAdForeground,300);}
-    @Override public boolean onUnbind(Intent intent){adLifecycle.removeCallbacks(refreshAdForeground);adSkip.screenOff();if(instance==this){instance=null;FloatService floating=FloatService.current();if(floating!=null)floating.stopSubtitles();}OverlayWindows.refreshAll();MainActivity.accessibilityChanged();return super.onUnbind(intent);}
-    @Override public void onDestroy(){
+    public static volatile AssistService instance;
+    static volatile String foregroundPackage="";
+
+    @Override protected void onServiceConnected() {
+        super.onServiceConnected();
+        instance = this;
+        adLifecycle.removeCallbacks(refreshAdForeground);
+        updateClickEvents();
+        OverlayWindows.refreshAll();
+        UpdateRestoreReceiver.resumeIfEnabled(this);
+        AccessibilityAccess.connected(this);
+        adLifecycle.postDelayed(refreshAdForeground, 300);
+    }
+
+    private void disconnected() {
+        adLifecycle.removeCallbacks(refreshAdForeground);
+        // Old instances can be destroyed after Android has already delivered a new binding.
+        if (instance != this) return;
+        instance = null;
+        foregroundPackage = "";
+        FloatService floating = FloatService.current();
+        if (floating != null) {
+            floating.stopSubtitles();
+            floating.foregroundChanged("");
+        }
+        OverlayWindows.refreshAll();
+        AccessibilityRecovery.changed();
+    }
+
+    @Override public boolean onUnbind(Intent intent) {
+        adSkip.screenOff();
+        disconnected();
+        return super.onUnbind(intent);
+    }
+
+    @Override public void onDestroy() {
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(adSettings);
-        adLifecycle.removeCallbacksAndMessages(null);unregisterReceiver(adScreenReceiver);adSkip.stop();if(instance==this){instance=null;FloatService floating=FloatService.current();if(floating!=null)floating.stopSubtitles();}OverlayWindows.refreshAll();MainActivity.accessibilityChanged();foregroundPackage="";FloatService floating=FloatService.current();if(floating!=null)floating.foregroundChanged("");super.onDestroy();}
+        adLifecycle.removeCallbacksAndMessages(null);
+        unregisterReceiver(adScreenReceiver);
+        adSkip.stop();
+        disconnected();
+        super.onDestroy();
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (this != instance || event == null) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             adSkip.clicked(event);
             return;

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="check_accessibility"
+        android:icon="@drawable/ic_leaf_notification"
+        android:shortcutShortLabel="@string/check_accessibility">
+        <intent
+            android:action="com.kongye.floatball.CHECK_ACCESSIBILITY"
+            android:targetPackage="com.kongye.floatball"
+            android:targetClass="com.kongye.floatball.MainActivity" />
+    </shortcut>
+</shortcuts>

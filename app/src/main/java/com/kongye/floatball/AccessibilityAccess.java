@@ -19,11 +19,27 @@ import android.widget.*;
 
 /** Distinguishes system authorization from the asynchronous service connection. */
 final class AccessibilityAccess {
-    enum State { OFF, SYSTEM_OFF, WAITING, DISCONNECTED, CONNECTED }
+    enum State {
+        OFF, SYSTEM_OFF, WAITING, DISCONNECTED, CONNECTED;
+
+        // If the only enabled component crashed, Android can clear its global flag
+        // while still listing the component. Explicit removal always maps to OFF.
+        boolean needsAttention() { return this == SYSTEM_OFF || this == DISCONNECTED; }
+    }
     private static final AccessibilityConnectionWait connectionWait = new AccessibilityConnectionWait();
     private static final Handler main=new Handler(Looper.getMainLooper());
     private record ReturnTarget(int taskId,Intent intent,long started){}
     private static ReturnTarget pendingReturn;
+    private static java.lang.ref.WeakReference<Dialog> visibleHelp = new java.lang.ref.WeakReference<>(null);
+    private static State helpState;
+
+    static void refreshHelp(Activity activity) {
+        Dialog dialog = visibleHelp.get();
+        if (dialog == null || !dialog.isShowing() || dialog.getOwnerActivity() != activity
+                || activity.isFinishing() || activity.isDestroyed() || helpState == state(activity)) return;
+        dialog.dismiss();
+        openSettings(activity);
+    }
 
     static void launchSettings(Activity activity,Intent intent){
         boolean awaiting=state(activity)!=State.CONNECTED;
@@ -36,6 +52,7 @@ final class AccessibilityAccess {
 
     static void connected(AssistService service){
         connectionWait.disconnected(true, SystemClock.elapsedRealtime());
+        AccessibilityRecovery.changed();
         ReturnTarget target=pendingReturn;
         if(target==null)return;
         main.postDelayed(()->returnToOrigin(service,target,0),300);
@@ -89,6 +106,10 @@ final class AccessibilityAccess {
         return connected ? State.CONNECTED : disconnected ? State.DISCONNECTED : State.WAITING;
     }
 
+    static long bindDelay() {
+        return connectionWait.remaining(SystemClock.elapsedRealtime());
+    }
+
     /** The details action is optional on vendor ROMs; always retain the public settings fallback. */
     static void openServiceSettings(Activity activity) {
         Intent details = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
@@ -124,6 +145,9 @@ final class AccessibilityAccess {
         boolean xiaomi = isBrand("Xiaomi") || isBrand("Redmi") || isBrand("POCO");
         ThemePolicy.apply(activity);
         Dialog dialog = new Dialog(activity); dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setOwnerActivity(activity);
+        visibleHelp = new java.lang.ref.WeakReference<>(dialog);
+        helpState = state;
         ScrollView scroll = new ScrollView(activity); scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = Ui.column(activity); Ui.pad(body, 22, 22, 22, 18); scroll.addView(body);
         LinearLayout header = Ui.row(activity);
@@ -132,7 +156,7 @@ final class AccessibilityAccess {
         header.addView(badge, new LinearLayout.LayoutParams(Ui.dp(activity,44), Ui.dp(activity,44)));
         String title = switch (state) {
             case OFF -> "开启无障碍";
-            case SYSTEM_OFF -> "系统无障碍已关闭";
+            case SYSTEM_OFF -> "系统无障碍暂不可用";
             case WAITING -> "无障碍尚未连接";
             case DISCONNECTED -> "无障碍连接已中断";
             case CONNECTED -> "无障碍已连接";
@@ -145,15 +169,17 @@ final class AccessibilityAccess {
         Ui.gap(body, 12);
         String message = switch (state) {
             case OFF -> "请开启「#空叶悬浮球」。";
-            case SYSTEM_OFF -> "请在系统设置中重新开启「#空叶悬浮球」。";
-            case WAITING -> "正在等待系统连接。";
-            case DISCONNECTED -> "开关仍开启，但服务已断开。请关闭后重新开启。";
+            case SYSTEM_OFF -> "系统仍列出「#空叶悬浮球」，但无障碍当前不可用。请前往无障碍设置检查该项。若显示「无法运行」，请关闭后重新开启。";
+            case WAITING -> "正在等待系统连接。若仍未连接，可到无障碍设置检查「#空叶悬浮球」。";
+            case DISCONNECTED -> isBrand("OnePlus") || isBrand("OPPO") || isBrand("realme")
+                    ? "进入无障碍设置，点「已下载的应用」→「#空叶悬浮球」。若显示「无法运行」，请将这一项关闭再开启。"
+                    : "系统仍保留授权。若连接未自动恢复，请在系统设置中关闭「#空叶悬浮球」，再重新开启。无需改动其他服务。";
             case CONNECTED -> xiaomi ? "后台容易断开时，可将省电策略设为「无限制」。"
                     : "后台容易断开时，可在应用信息中调整电池设置。";
         };
         body.addView(Ui.text(activity, message, 13, Ui.MUTED, false));
         Ui.gap(body, 20);
-        body.addView(Ui.button(activity, state == State.DISCONNECTED ? "恢复连接" : "前往无障碍设置", true, () -> {
+        body.addView(Ui.button(activity, state.needsAttention() ? "恢复连接" : "前往无障碍设置", true, () -> {
             dialog.dismiss();
             openServiceSettings(activity);
         }), new LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -161,9 +187,6 @@ final class AccessibilityAccess {
         addLink(body, xiaomi ? "省电设置  ›" : "后台运行设置  ›", () -> {
             if (openBatterySettings(activity, xiaomi)) dialog.dismiss();
         });
-        if (state == State.DISCONNECTED) body.addView(Ui.text(activity,
-                isBrand("OnePlus") ? "反复断开：耗电管理 → 完全允许后台行为"
-                        : xiaomi ? "反复断开：省电策略 → 无限制" : "反复断开：在电池设置中允许后台运行", 12, Ui.MUTED, false));
         if (state == State.OFF || state == State.SYSTEM_OFF) {
             addLink(body, "开关置灰？", () -> new AlertDialog.Builder(activity)
                     .setTitle("开关置灰？")

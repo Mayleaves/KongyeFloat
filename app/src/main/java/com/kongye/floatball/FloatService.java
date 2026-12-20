@@ -163,12 +163,14 @@ public class FloatService extends Service {
             handler.postDelayed(ballWatchdog, 250);
             handler.postDelayed(wakeAfterUnlock, 250);
         }
+        AccessibilityRecovery.screenChanged(on);
     }
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 screenChanged(false);
+                clearRecovery();
                 vaultStartGeneration++;
                 if (passwordFill != null) passwordFill.cancel();
                 subtitles.stop();
@@ -201,6 +203,7 @@ public class FloatService extends Service {
             handler.postDelayed(ballWatchdog, 300);
             scheduleTheme();
         }
+        AccessibilityRecovery.attach(this);
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
         if((intent==null||UpdateRestoreReceiver.RESTORE.equals(intent.getAction()))&&!UpdateRestoreReceiver.enabled(this)){
@@ -484,25 +487,109 @@ public class FloatService extends Service {
         if(ball!=null&&ValueAnimator.areAnimatorsEnabled())ball.animate().alpha(0).scaleX(.65f).scaleY(.65f).setDuration(650).withEndAction(stopAfterMotion).start();else handler.post(stopAfterMotion);
         handler.postDelayed(stopAfterMotion,900);
     }
-    private void clearRecovery(){
-        if(recoveryAnimator!=null){recoveryAnimator.cancel();recoveryAnimator=null;}
-        if(recoveryPulse!=null){try{windows.removeView(recoveryPulse);}catch(IllegalArgumentException ignored){}recoveryPulse=null;}
-        if(ball!=null){ball.setScaleX(1);ball.setScaleY(1);}
+    private final Runnable restoreAppPolicy = this::applyPolicy;
+
+    private void clearRecovery() {
+        if (recoveryAnimator != null) {
+            recoveryAnimator.removeAllListeners();
+            recoveryAnimator.cancel();
+            recoveryAnimator = null;
+        }
+        if (recoveryPulse != null) {
+            recoveryPulse.dismiss();
+            try { windows.removeView(recoveryPulse); } catch (IllegalArgumentException ignored) {}
+            recoveryPulse = null;
+        }
     }
-    private void recoverBall(){
-        if(ScreenRecordingService.running){startService(new Intent(this,ScreenRecordingService.class).setAction(ScreenRecordingService.SHOW));return;}
-        clearRecovery();closePanel();captureVisible=true;recoveryUntil=SystemClock.uptimeMillis()+8000;
-        if(touch!=null){touch.pressed=false;handler.removeCallbacks(touch.single);handler.removeCallbacks(touch.hold);handler.removeCallbacks(touch.arm);}
-        hideCaptureTarget();if(snapAnimator!=null)snapAnimator.cancel();
-        if(ball==null)return;int fromX=ballParams.x,fromY=ballParams.y;
-        boolean left=fromX+ballParams.width/2<screenWidth()/2;
-        int toX=left?dp(16):screenWidth()-ballParams.width-dp(16);
-        int toY=GestureRules.clamp(fromY,dp(24),screenHeight()-ballParams.height-dp(24));
-        applyPolicy();wakeBall();
-        recoveryPulse=new RecoveryPulse(this);recoveryPulse.target=ball;WindowManager.LayoutParams p=new WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);p.gravity=Gravity.TOP|Gravity.LEFT;p.setTitle("空叶找回光圈");if(Build.VERSION.SDK_INT>=30)p.setFitInsetsTypes(0);try{windows.addView(recoveryPulse,p);}catch(RuntimeException e){recoveryPulse=null;}
-        final long began=SystemClock.uptimeMillis();recoveryAnimator=ValueAnimator.ofFloat(0,1,0);recoveryAnimator.setDuration(ValueAnimator.areAnimatorsEnabled()?800:1);recoveryAnimator.setRepeatCount(ValueAnimator.areAnimatorsEnabled()?1:0);recoveryAnimator.setInterpolator(new android.view.animation.PathInterpolator(.25f,.1f,.25f,1));
-        recoveryAnimator.addUpdateListener(a->{if(ball==null||stopping)return;float inward=Math.min(1,(SystemClock.uptimeMillis()-began)/250f);inward=1-(1-inward)*(1-inward);ballParams.x=fromX+Math.round((toX-fromX)*inward);ballParams.y=fromY+Math.round((toY-fromY)*inward);updateBall();float phase=(float)a.getAnimatedValue();ball.setScaleX(1+.25f*phase);ball.setScaleY(1+.25f*phase);if(recoveryPulse!=null){recoveryPulse.radius=Math.max(ballParams.width,ballParams.height)/2f;recoveryPulse.phase=phase;recoveryPulse.invalidate();}});
-        recoveryAnimator.addListener(new android.animation.AnimatorListenerAdapter(){boolean cancelled;@Override public void onAnimationCancel(android.animation.Animator a){cancelled=true;}@Override public void onAnimationEnd(android.animation.Animator a){if(cancelled)return;if(ball!=null){ballParams.x=toX;ballParams.y=toY;updateBall();savePosition();}clearRecovery();}});recoveryAnimator.start();handler.postDelayed(this::applyPolicy,8100);
+
+    private RecoveryGeometry recoveryPath() {
+        return RecoveryGeometry.plan(screenWidth(), screenHeight(), ballParams.width, ballParams.height,
+                ballParams.x, ballParams.y, dp(16), dp(24), dp(22));
+    }
+
+    private void moveRecoveryBall(int x, int y) {
+        if (ballParams.x == x && ballParams.y == y) return;
+        ballParams.x = x;
+        ballParams.y = y;
+        updateBall();
+    }
+
+    private void recoverBall() {
+        if (ScreenRecordingService.running) {
+            startService(new Intent(this, ScreenRecordingService.class).setAction(ScreenRecordingService.SHOW));
+            return;
+        }
+        if (ball == null) return;
+        abortResize();
+        clearRecovery();
+        closePanel();
+        captureVisible = true;
+        recoveryUntil = SystemClock.uptimeMillis() + 8000;
+        handler.removeCallbacks(restoreAppPolicy);
+        handler.postDelayed(restoreAppPolicy, 8100);
+        if (touch != null) {
+            touch.pressed = touch.pendingTap = touch.pendingComicTap = false;
+            handler.removeCallbacks(touch.single);
+            handler.removeCallbacks(touch.hold);
+            handler.removeCallbacks(touch.arm);
+        }
+        hideCaptureTarget();
+        cancelPull();
+        if (snapAnimator != null) snapAnimator.cancel();
+        followReturning = false;
+        ball.setTranslationY(0);
+        RecoveryGeometry path = recoveryPath();
+        ballParams.x = path.fromX();
+        ballParams.y = path.fromY();
+        applyPolicy();
+        wakeBall();
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            moveRecoveryBall(path.toX(), path.toY());
+            savePosition();
+            return;
+        }
+
+        // The only touchable window remains the original ball at its normal size.
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams();
+        p.copyFrom(ballParams);
+        p.x = path.left();
+        p.y = path.top();
+        p.width = path.right() - p.x;
+        p.height = path.bottom() - p.y;
+        p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        p.setTitle("空叶找回光圈");
+        recoveryPulse = new RecoveryPulse(this, ballWindow, ball);
+        try {
+            windows.addView(recoveryPulse, p);
+        } catch (RuntimeException unavailable) {
+            recoveryPulse = null;
+            moveRecoveryBall(path.toX(), path.toY());
+            savePosition();
+            return;
+        }
+        recoveryAnimator = ValueAnimator.ofFloat(0, 1, 0);
+        recoveryAnimator.setDuration(800);
+        recoveryAnimator.setRepeatCount(1);
+        recoveryAnimator.setInterpolator(new android.view.animation.PathInterpolator(.25f, .1f, .25f, 1));
+        recoveryAnimator.addUpdateListener(a -> {
+            if (ball == null || stopping || recoveryPulse == null) return;
+            float inward = Math.min(1, a.getCurrentPlayTime() / 250f);
+            inward = 1 - (1 - inward) * (1 - inward);
+            moveRecoveryBall(path.fromX() + Math.round((path.toX() - path.fromX()) * inward),
+                    path.fromY() + Math.round((path.toY() - path.fromY()) * inward));
+            recoveryPulse.phase = (float) a.getAnimatedValue();
+            recoveryPulse.invalidate();
+        });
+        recoveryAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                if (ball != null) {
+                    moveRecoveryBall(path.toX(), path.toY());
+                    savePosition();
+                }
+                clearRecovery();
+            }
+        });
+        recoveryAnimator.start();
     }
     private static final long IDLE_CHECK_MS = 15_000, FALLBACK_CHECK_MS = 1_500;
     private void scheduleWatchdog(long delay) {
@@ -709,6 +796,8 @@ public class FloatService extends Service {
         }
         hideCaptureTarget();
         if (ball == null || stopping) return;
+        boolean recovering = recoveryPulse != null;
+        if (recovering) clearRecovery();
         if (ballSizePixels != BallSettings.pixels(this)) {
             savePosition();
             removeBall();
@@ -721,6 +810,12 @@ public class FloatService extends Service {
                 scheduleWatchdog(250);
                 return;
             }
+        }
+        if (recovering) {
+            RecoveryGeometry path = recoveryPath();
+            moveRecoveryBall(path.toX(), path.toY());
+            savePosition();
+            return;
         }
         int xInset = edgeGap(), yInset = edgeGapY();
         int width = screenWidth(), height = screenHeight();
@@ -895,6 +990,7 @@ public class FloatService extends Service {
     void stopSubtitles(){if(subtitles!=null)subtitles.stop();stopComics();}
     @Override public void onDestroy() {
         stopping = true;
+        AccessibilityRecovery.detach(this);
         interactive = false;
         stopGeneration++;
         if (current() == this) {
