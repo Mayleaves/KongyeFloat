@@ -10,12 +10,14 @@ import java.util.function.Consumer;
 
 final class CaptureController {
     private final Context context;private final Consumer<Boolean> ball;private final CaptureWindow window;
-    private final Handler handler=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();private final AutoCaptureController automatic;
+    private final Handler handler=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private boolean active,destroyed,directSave;private int generation;private Bitmap frozen;private RegionResult result;private StitchSession stitching;
     private CaptureDisplayWatch selectionWatch;
-    CaptureController(Context c,Consumer<Boolean> ball){context=c;this.ball=ball;window=new CaptureWindow(c);automatic=new AutoCaptureController(c,ball);}
-    boolean isActive(){return active||automatic.isActive();}
-    boolean allowsBall(){return (result!=null&&result.isPinned())||automatic.allowsBall();}
+    private int sourceWindow;
+    private CaptureBounds sourceDisplay;
+    CaptureController(Context c,Consumer<Boolean> ball){context=c;this.ball=ball;window=new CaptureWindow(c);}
+    boolean isActive(){return active;}
+    boolean allowsBall(){return result!=null&&result.isPinned();}
     void startWhole(){start(false, null, true);}
     void startRegion(Rect selected){
         if (selected == null) { toast("截图区域已失效，请重新选择"); return; }
@@ -75,6 +77,10 @@ final class CaptureController {
             if (!whole && (selectionWatch == null || !selectionWatch.valid())) { displayChanged(); return; }
             AssistService service = AssistService.instance;
             if (service == null) { cancel(); toast("无障碍服务已断开"); return; }
+            if (whole) {
+                sourceWindow = ScrollTarget.windowId(service);
+                sourceDisplay = CaptureBounds.current(window.manager);
+            }
             try {
                 service.captureBitmap((image, error) -> {
                     if (token != generation) { if (image != null) image.recycle(); return; }
@@ -83,6 +89,7 @@ final class CaptureController {
                     frozen = image;
                     if (whole) {
                         showResult(image, new Rect(0, 0, image.getWidth(), image.getHeight()), "Screen");
+                        if (result != null) result.bindScreen(sourceWindow, sourceDisplay);
                         return;
                     }
                     if (selectionWatch == null || !selectionWatch.valid()) { displayChanged(); return; }
@@ -101,7 +108,6 @@ final class CaptureController {
             }
         }, 300);
     }
-    void startAutomatic(){if(isActive()){toast("请先完成当前截图");return;}automatic.start(true);}
     private void showLiveRegion(){showRegion(null);}
     private void showRegion(Bitmap image){
         ThemePolicy.apply(context);
@@ -224,6 +230,6 @@ final class CaptureController {
     private void adopt(Bitmap image,String kind,boolean edit){active=true;stitching=null;ball.accept(false);try{result=new RegionResult(context,image,worker,this::done,pinned->ball.accept(pinned),kind);if(edit)result.openEditor();}catch(RuntimeException|OutOfMemoryError error){image.recycle();cancel();toast("无法显示拼接结果，请重试");}}
     private void done(){active=false;result=null;stitching=null;++generation;ball.accept(true);}
     private void toast(String value){if(!destroyed)Feedback.show(context,value);}
-    void cancel(){++generation;stopWatchingDisplay();handler.removeCallbacksAndMessages(null);window.remove();if(frozen!=null){frozen.recycle();frozen=null;}if(result!=null){RegionResult old=result;result=null;old.close();}if(stitching!=null){StitchSession old=stitching;stitching=null;old.close();}automatic.cancel();active=false;ball.accept(true);}
-    void destroy(){destroyed=true;cancel();automatic.destroy();worker.shutdown();}
+    void cancel(){++generation;stopWatchingDisplay();handler.removeCallbacksAndMessages(null);window.remove();if(frozen!=null){frozen.recycle();frozen=null;}if(result!=null){RegionResult old=result;result=null;old.close();}if(stitching!=null){StitchSession old=stitching;stitching=null;old.close();}active=false;ball.accept(true);}
+    void destroy(){destroyed=true;cancel();worker.shutdown();}
 }

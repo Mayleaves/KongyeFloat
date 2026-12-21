@@ -20,7 +20,10 @@ final class RegionResult {
     private final Context context;private Bitmap image;private final CaptureWindow window;private final Runnable finished;private final ExecutorService worker;private final Consumer<Boolean> pinChanged;
     // OCR has its own queue: image export must never wait for recognition.
     private final ExecutorService recognitionWorker=Executors.newSingleThreadExecutor(r->new Thread(()->{android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);r.run();},"Kongye-CaptureOCR"));
-    private final String kind;private ImageEditView editingCanvas;private int brushColor=0xFFF44336,brushSize=4;
+    private String kind;private ImageEditView editingCanvas;private int brushColor=0xFFF44336,brushSize=4;
+    private AutoCaptureController scrolling;
+    private int sourceWindow = -1;
+    private CaptureBounds sourceDisplay;
     private java.util.List<TextRegion> originalText=Collections.emptyList(),lastOcr=Collections.emptyList();private volatile int recognitionGeneration;private volatile boolean closed;
     private String rawValue="",value="",statusText="识别中…";private boolean updatingText;private View retryButton;private boolean recognizing=true,saving,pinned,allFolded,textFolded,imageFolded,edited;
     private int translationGeneration;private LinearLayout editorTools;private EditText editor;private TextView status;private int x=-1,y=-1,mode;private View currentCard;
@@ -32,6 +35,41 @@ final class RegionResult {
     private String title(){return kind.equals("Screen")?"整屏截图":kind.equals("Long")?"长截图":"区域截图";}
     private void back(){if(editingCanvas!=null&&editingCanvas.isTyping()){finishInlineText();return;}if(mode==3)cancelEdit();else if(mode==0)close();else show();}
     boolean isPinned(){return pinned;}
+    void bindScreen(int windowId, CaptureBounds display) {
+        sourceWindow = windowId;
+        sourceDisplay = display;
+    }
+
+    private void scrollCapture() {
+        if (closed || saving || scrolling != null || edited || !kind.equals("Screen")) return;
+        if (sourceDisplay == null || sourceWindow < 0 || AssistService.instance == null) {
+            toast("无法确认当前页面，请检查无障碍服务后重新截图");
+            return;
+        }
+        pinned = false;
+        pinChanged.accept(false);
+        window.remove();
+        currentCard = null;
+        scrolling = new AutoCaptureController(context, sourceDisplay, sourceWindow, image, worker, (joined, message) -> {
+            scrolling = null;
+            if (joined != null) {
+                image.recycle();
+                image = joined;
+                kind = "Long";
+                Prefs.of(context).edit().putString("document_kind", kind)
+                        .putInt("document_width", image.getWidth()).putInt("document_height", image.getHeight()).apply();
+            }
+            try { show(); }
+            catch (RuntimeException | OutOfMemoryError failure) {
+                toast("无法打开截图预览，请重试");
+                close();
+                return;
+            }
+            if (joined != null && "已滚动到底部".equals(message)) Feedback.success(context, message);
+            else if (message != null) toast(message);
+        });
+        scrolling.start();
+    }
     private int dp(float n){return Ui.dp(context,n);}
     private void toast(String text){if(!closed)Feedback.show(context,text);}
     private DisplayMetrics metrics(){DisplayMetrics m=new DisplayMetrics();context.getSystemService(WindowManager.class).getDefaultDisplay().getRealMetrics(m);return m;}
@@ -81,7 +119,32 @@ final class RegionResult {
             }
             LinearLayout imageSection=resultSection();imageSection.setContentDescription("画面预览卡片");LinearLayout imageHead=Ui.row(context);imageHead.addView(section("画面预览"),new LinearLayout.LayoutParams(0,-2,1));imageHead.addView(Ui.text(context,image.getWidth()+" × "+image.getHeight()+" px",11,Ui.MUTED,false));addIcon(imageHead,imageFolded?"expand":"collapse",imageFolded?"展开图片":"收起图片",()->{imageFolded=!imageFolded;show();});imageSection.addView(imageHead);
             if(!imageFolded){
-                Ui.gap(imageSection,8);ImageView preview=new ImageView(context);preview.setImageBitmap(image);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);Ui.frame(preview,Ui.BG,14);preview.setContentDescription("截图图片，点击预览");preview.setOnClickListener(v->zoom());imageSection.addView(preview,new LinearLayout.LayoutParams(-1,kind.equals("Region")?Math.min(dp(200),metrics().heightPixels/4):Math.min(dp(230),metrics().heightPixels/3)));Ui.gap(imageSection,12);
+                Ui.gap(imageSection,8);
+                ImageView preview=new ImageView(context);
+                preview.setImageBitmap(image);
+                preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                Ui.frame(preview,Ui.BG,14);
+                preview.setContentDescription("截图图片，点击预览");
+                preview.setOnClickListener(v->zoom());
+                if (image.getHeight() > 4096 || image.getWidth() > 4096)
+                    preview.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+                View content = preview;
+                if (kind.equals("Screen") && !edited) {
+                    FrameLayout frame = new FrameLayout(context);
+                    frame.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+                    FrameLayout scroll = Ui.tool(context, "auto_longshot", "滚动截图", Ui.GREEN, this::scrollCapture);
+                    scroll.setBackground(new android.graphics.drawable.InsetDrawable(
+                            Ui.ripple(context, Ui.PALE, 12), dp(5)));
+                    scroll.setTooltipText("滚动截图");
+                    FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+                    at.topMargin = dp(3);
+                    at.setMarginEnd(dp(3));
+                    frame.addView(scroll, at);
+                    content = frame;
+                }
+                int height=kind.equals("Region")?Math.min(dp(200),metrics().heightPixels/4):Math.min(dp(230),metrics().heightPixels/3);
+                imageSection.addView(content,new LinearLayout.LayoutParams(-1,height));
+                Ui.gap(imageSection,12);
                 LinearLayout actions=Ui.row(context);addAction(actions,"copy","复制","复制截图",this::copyImage);addAction(actions,"share","分享","分享图片",()->save(true));addAction(actions,"edit","编辑","编辑图片",this::editImage);addAction(actions,"save","保存","保存图片",()->save(false));imageSection.addView(actions);
             }
             sections.addView(imageSection);DisplayMetrics m=metrics();int width=m.widthPixels-dp(pinned?72:48);sections.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));card.addView(viewport,new LinearLayout.LayoutParams(-1,Math.min(sections.getMeasuredHeight(),m.heightPixels-dp(190))));
@@ -205,5 +268,5 @@ final class RegionResult {
             });
         });
     }
-    void close(){if(closed)return;closed=true;++recognitionGeneration;recognitionWorker.shutdown();window.remove();if(editingCanvas!=null){editingCanvas.dispose();editingCanvas=null;}if(!saving)image.recycle();pinChanged.accept(false);finished.run();}
+    void close(){if(closed)return;closed=true;++recognitionGeneration;recognitionWorker.shutdown();window.remove();if(editingCanvas!=null){editingCanvas.dispose();editingCanvas=null;}if(scrolling!=null)scrolling.cancel();else if(!saving)image.recycle();pinChanged.accept(false);finished.run();}
 }

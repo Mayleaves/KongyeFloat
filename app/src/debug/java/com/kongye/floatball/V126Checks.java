@@ -30,7 +30,29 @@ final class V126Checks {
   if(command.equals("translation_snapshot")){RegionResult r=V122Fixture.result;CaptureWindow window=(CaptureWindow)get(r,"window");translation=(TranslationPane)V1251Checks.findType(window.root(),TranslationPane.class);out.putString("qa_v126_translation_source",(String)get(translation,"source")).putString("qa_v126_translation_target",(String)get(translation,"target")).putString("qa_v126_translation_detected",(String)get(translation,"detected")).putString("qa_v126_translation_status",((TextView)get(translation,"status")).getText().toString()).putString("qa_v126_translation_output",((EditText)get(translation,"output")).getText().toString());}
   if(command.equals("name_fixture")){Prefs.of(c).edit().putString("translation_terms","吴玫=Wu Mei").commit();((EditText)get(translation,"input")).setText("吴玫");set(translation,"source","zh");set(translation,"target","en");call(translation,"run");}
   if(command.equals("ocr")||command.equals("ocr_font")){out.putString("qa_v126_ocr","running").commit();worker.execute(()->{try{Bitmap b=Bitmap.createBitmap(3200,2200,Bitmap.Config.ARGB_8888);b.eraseColor(Color.WHITE);Canvas cv=new Canvas(b);Paint p=new Paint(3);p.setColor(0xFF152519);p.setTextSize(28);if(command.equals("ocr_font"))p.setTypeface(Typeface.createFromFile(new java.io.File(c.getFilesDir(),"v126-wenkai.ttf")));String[] lines={"空叶悬浮球","区域截图 123456","吴玫正在阅读","Hello little leaf"};int[] ys={110,800,1390,2080};for(int i=0;i<4;i++)cv.drawText(lines[i],64,ys[i],p);StringBuilder trace=new StringBuilder();String value=OcrPipeline.recognize(b,()->false,t->trace.append(t).append("\n"));Prefs.of(c).edit().putString("qa_v126_ocr_trace",trace.toString()).apply();float factor=Math.min(1f,2048f/Math.max(b.getWidth(),b.getHeight()));Bitmap baseline=Bitmap.createScaledBitmap(b,Math.round(b.getWidth()*factor),Math.round(b.getHeight()*factor),true);com.google.mlkit.vision.text.TextRecognizer recognizer=com.google.mlkit.vision.text.TextRecognition.getClient(new com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions.Builder().build());String old;try{old=com.google.android.gms.tasks.Tasks.await(recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(baseline,0))).getText();}finally{recognizer.close();if(baseline!=b)baseline.recycle();}b.recycle();String expected=String.join("",lines).replace(" ",""),actual=value.replaceAll("\\s", ""),previous=old.replaceAll("\\s", "");float accuracy=1-distance(expected,actual)/(float)expected.length(),before=1-distance(expected,previous)/(float)expected.length();Prefs.of(c).edit().putFloat("qa_v126_ocr_accuracy",accuracy).putFloat("qa_v126_ocr_baseline",before).putString("qa_v126_ocr_old_generated",old).apply();int passed=0;for(String line:lines)if(value.replace(" ","").contains(line.replace(" ","")))passed++;Prefs.of(c).edit().putString("qa_v126_ocr",passed+"/4 original-resolution tile samples").putString("qa_v126_ocr_generated",value).apply();}catch(Exception e){Prefs.of(c).edit().putString("qa_v126_ocr",e.toString()).apply();}});return;}
-  if(command.equals("auto_fixture")){AutoCaptureController automatic=new AutoCaptureController(c,on->{});java.lang.reflect.Field f=AutoCaptureController.class.getDeclaredField("frames");f.setAccessible(true);ArrayList<Bitmap> frames=(ArrayList<Bitmap>)f.get(automatic);for(int i=0;i<2;i++){Bitmap b=Bitmap.createBitmap(160,240,Bitmap.Config.ARGB_8888);b.eraseColor(i==0?0xFFE4EEDD:0xFFAAC488);frames.add(b);}((ArrayList<Integer>)get(automatic,"shifts")).addAll(Arrays.asList(0,240));set(automatic,"active",true);set(automatic,"outputHeight",480);call(automatic,"finishLong");new Handler(Looper.getMainLooper()).postDelayed(()->{try{V122Fixture.result=(RegionResult)get(automatic,"result");}catch(Exception ignored){}},500);return;}
+  if(command.equals("auto_fixture")){
+      V122Fixture.close();
+      Bitmap source=Bitmap.createBitmap(160,480,Bitmap.Config.ARGB_8888);
+      java.util.Random random=new java.util.Random(126);
+      for(int y=0;y<480;y++)for(int x=0;x<160;x++)source.setPixel(x,y,random.nextInt()|0xff000000);
+      Bitmap first=Bitmap.createBitmap(source,0,0,160,240);
+      ScrollDocument document=new ScrollDocument(first,new Rect(0,0,160,240),32);
+      try{
+          int previous=0;
+            for(int y:new int[]{20,81,0,80,81,64,81,81,159,239,240,240,240}){
+              Bitmap frame=Bitmap.createBitmap(source,0,y,160,240);
+              new Canvas(frame).drawRect(0,0,160,32,new Paint());
+                ScrollDocument.Result result=document.append(frame,y<=previous || y==240);
+                if(document.addedRows()!=y || result!=(y<=previous?ScrollDocument.Result.STILL:ScrollDocument.Result.ADDED))
+                  throw new AssertionError("unexpected scroll result at "+y+": "+result);
+              previous=y;
+          }
+          Bitmap joined=document.render();
+          if(!source.sameAs(joined))throw new AssertionError("scroll stitching lost or repeated rows");
+          V122Fixture.result=new RegionResult(c,joined,worker,()->V122Fixture.result=null,ignored->{},"Long");
+      }finally{document.release();source.recycle();first.recycle();}
+      return;
+  }
   if(command.equals("about_snapshot")){WebView web=(WebView)get(V1221Checks.about,"web");web.evaluateJavascript("JSON.stringify({counter:getComputedStyle(document.getElementById('tap-lv')).opacity,fireflies:typeof randomFireflies,visible:[...document.querySelectorAll('.ff')].map(x=>x.style.opacity).join(','),version:document.getElementById('ver').textContent})",value->Prefs.of(c).edit().putString("qa_v126_about",value).apply());return;}
   if(command.equals("activity_snapshot")){if(page==null)throw new IllegalStateException("No owned Activity");Prefs.of(c).edit().putString("qa_v126_activity",page.getClass().getSimpleName()).apply();}
   out.commit();

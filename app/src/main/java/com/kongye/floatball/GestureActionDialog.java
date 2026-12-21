@@ -13,7 +13,7 @@ final class GestureActionDialog {
     private static final String[][] GROUPS={
         {"常用操作","menu","quick","settings","none"},
         {"导航与系统","back","home","recents","notifications","quick_settings","lock"},
-        {"截图与录制","screenshot","region","longshot","auto_longshot","record","gif_record"},
+        {"截图与录制","screenshot","region","longshot","record","gif_record"},
         {"翻译","subtitle","comic"},
         {"应用与工具","recent_apps","favorite_apps","apps","pick_app","browser","notes","files","password_fill"}
     };

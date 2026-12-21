@@ -135,6 +135,17 @@ final class Ui {
                     Path center=new Path();center.addCircle(12,12,3.8f,Path.Direction.CW);path.op(center,Path.Op.DIFFERENCE);
                 }
                 case "record_settings" -> {for(int i=0;i<24;i++){double angle=-Math.PI/2+i*Math.PI/12;float radius=(i%4==1||i%4==2)?10:8;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();}
+                case "favorite_apps", "star_on" -> {
+                    // Scale the star's outline only, keeping the shared icon stroke width.
+                    for (int i = 0; i < 10; i++) {
+                        double angle = -Math.PI / 2 + i * Math.PI / 5;
+                        float radius = (i % 2 == 0 ? 10f : 5.5f) * (5f / 6f);
+                        float x = 12 + (float) Math.cos(angle) * radius;
+                        float y = 12 + (float) Math.sin(angle) * radius;
+                        if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                    }
+                    path.close();
+                }
                 case "settings" -> {
                     for(int i=0;i<32;i++){double a=-Math.PI/2+i*Math.PI/16;float radius=(i%4==1||i%4==2)?9.5f:7.8f;float x=12+(float)Math.cos(a)*radius,y=12+(float)Math.sin(a)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();
                 }
@@ -322,7 +333,10 @@ final class Ui {
                 case "record", "record_silent", "record_sound" -> {canvas.drawRoundRect(2,5,16,19,3,3,p);path.moveTo(16,10);path.lineTo(22,7);path.lineTo(22,17);path.lineTo(16,14);canvas.drawPath(path,p);if(name.equals("record_sound"))canvas.drawCircle(9,12,2,p);}
                 case "record_stop" -> {canvas.drawCircle(12,12,10,p);canvas.drawRoundRect(8,8,16,16,1,1,p);}
                 case "recent_apps" -> {canvas.drawCircle(12,12,9,p);canvas.drawLine(12,6,12,12,p);canvas.drawLine(12,12,18,12,p);}
-                case "favorite_apps", "star_on" -> {canvas.save();canvas.translate(2,2);canvas.scale(.833333f,.833333f);for(int i=0;i<10;i++){double angle=-Math.PI/2+i*Math.PI/5;float radius=i%2==0?10:5.5f;float x=12+(float)Math.cos(angle)*radius,y=12+(float)Math.sin(angle)*radius;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();if(name.equals("star_on"))p.setStyle(Paint.Style.FILL_AND_STROKE);canvas.drawPath(path,p);canvas.restore();}
+                case "favorite_apps", "star_on" -> {
+                    if (name.equals("star_on")) p.setStyle(Paint.Style.FILL_AND_STROKE);
+                    canvas.drawPath(path, p);
+                }
                 case "text" -> {canvas.drawLine(4,5,20,5,p);canvas.drawLine(12,5,12,20,p);canvas.drawLine(8,20,16,20,p);canvas.drawLine(4,5,4,8,p);canvas.drawLine(20,5,20,8,p);}
                 case "comic" -> {canvas.drawRoundRect(2,3,22,21,2,2,p);canvas.drawLine(11,3,11,21,p);canvas.drawLine(11,11,22,11,p);canvas.drawLine(5,7,8,7,p);canvas.drawLine(5,11,8,11,p);canvas.drawLine(14,15,19,15,p);canvas.drawLine(14,18,18,18,p);}
                 case "subtitle" -> {

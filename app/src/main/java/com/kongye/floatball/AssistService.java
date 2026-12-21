@@ -1,6 +1,7 @@
 package com.kongye.floatball;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
 import android.content.*;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
@@ -158,9 +159,12 @@ public class AssistService extends AccessibilityService {
     }
     String textInRegion(android.graphics.Rect selected){return RegionTextFusion.text(textRegionsInRegion(selected));}
     void captureBitmap(java.util.function.BiConsumer<Bitmap,String> callback){
+        captureBitmap(null, callback);
+    }
+    void captureBitmap(java.util.concurrent.Executor executor, java.util.function.BiConsumer<Bitmap,String> callback){
         if((getApplicationInfo().flags&android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0)Prefs.of(this).edit().putInt("qa_bitmap_requests",Prefs.of(this).getInt("qa_bitmap_requests",0)+1).apply();
         if(Build.VERSION.SDK_INT<30){callback.accept(null,"区域截图和长截图需要 Android 11 或以上");return;}
-        takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
+        takeScreenshot(Display.DEFAULT_DISPLAY,executor == null ? getMainExecutor() : executor,new TakeScreenshotCallback(){
             public void onSuccess(ScreenshotResult result){HardwareBuffer buffer=result.getHardwareBuffer();Bitmap hardware=null;try{hardware=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());Bitmap copy=hardware==null?null:hardware.copy(Bitmap.Config.ARGB_8888,false);callback.accept(copy,copy==null?"无法读取截图":null);}catch(RuntimeException|OutOfMemoryError e){callback.accept(null,"无法读取截图，请关闭其他工具后重试");}finally{if(hardware!=null)hardware.recycle();buffer.close();}}
             public void onFailure(int error){callback.accept(null,captureError(error));}
         });
@@ -224,15 +228,34 @@ public class AssistService extends AccessibilityService {
         if (right <= left || bottom <= top) return null;
         return Bitmap.createBitmap(image, left, top, right - left, bottom - top);
     }
-    android.graphics.Rect scrollableBounds(){
-        AccessibilityNodeInfo root=getRootInActiveWindow();if(root==null)return null;ArrayDeque<AccessibilityNodeInfo> queue=new ArrayDeque<>();queue.add(root);android.graphics.Rect best=null;int visited=0;
-        while(!queue.isEmpty()){AccessibilityNodeInfo node=queue.removeFirst();if(++visited<=4000){if(node.isScrollable()&&node.isVisibleToUser()){android.graphics.Rect bounds=new android.graphics.Rect();node.getBoundsInScreen(bounds);if(best==null||(long)bounds.width()*bounds.height()>(long)best.width()*best.height())best=bounds;}for(int i=0;i<node.getChildCount();i++){AccessibilityNodeInfo child=node.getChild(i);if(child!=null)queue.add(child);}}node.recycle();}return best;
-    }
-    void scrollPage(android.graphics.Rect area,Runnable finished){
-        android.graphics.Path path=new android.graphics.Path();path.moveTo(area.centerX(),area.top+area.height()*.78f);path.lineTo(area.centerX(),area.top+area.height()*.43f);
-        android.accessibilityservice.GestureDescription.StrokeDescription stroke=new android.accessibilityservice.GestureDescription.StrokeDescription(path,0,900,true);
-        android.accessibilityservice.GestureDescription gesture=new android.accessibilityservice.GestureDescription.Builder().addStroke(stroke).build();
-        boolean dispatched=dispatchGesture(gesture,new GestureResultCallback(){public void onCompleted(android.accessibilityservice.GestureDescription g){android.graphics.Path hold=new android.graphics.Path();hold.moveTo(area.centerX(),area.top+area.height()*.43f);android.accessibilityservice.GestureDescription end=new android.accessibilityservice.GestureDescription.Builder().addStroke(stroke.continueStroke(hold,0,450,false)).build();boolean ended=dispatchGesture(end,new GestureResultCallback(){public void onCompleted(android.accessibilityservice.GestureDescription e){new Handler(Looper.getMainLooper()).postDelayed(finished,350);}public void onCancelled(android.accessibilityservice.GestureDescription e){finished.run();}},null);if(!ended)finished.run();}public void onCancelled(android.accessibilityservice.GestureDescription g){finished.run();}},null);if(!dispatched)finished.run();
+    void scrollPage(Rect area, Runnable finished) {
+        float x = area.centerX(), endY = area.top + area.height() * .43f;
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, area.top + area.height() * .78f);
+        path.lineTo(x, endY);
+        GestureDescription.StrokeDescription stroke = new GestureDescription.StrokeDescription(path, 0, 900, true);
+        GestureDescription gesture = new GestureDescription.Builder().addStroke(stroke).build();
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription swipe) {
+                android.graphics.Path hold = new android.graphics.Path();
+                hold.moveTo(x, endY);
+                GestureDescription lift = new GestureDescription.Builder()
+                        .addStroke(stroke.continueStroke(hold, 0, 450, false)).build();
+                try {
+                    boolean accepted = dispatchGesture(lift, new GestureResultCallback() {
+                        @Override public void onCompleted(GestureDescription end) {
+                            new Handler(Looper.getMainLooper()).postDelayed(finished, 350);
+                        }
+                        @Override public void onCancelled(GestureDescription end) { finished.run(); }
+                    }, null);
+                    if (!accepted) finished.run();
+                } catch (RuntimeException unavailable) {
+                    finished.run();
+                }
+            }
+            @Override public void onCancelled(GestureDescription swipe) { finished.run(); }
+        }, null);
+        if (!dispatched) finished.run();
     }
     String readScreen(){
         AccessibilityNodeInfo root=null;

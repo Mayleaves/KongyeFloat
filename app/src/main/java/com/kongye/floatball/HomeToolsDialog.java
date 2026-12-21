@@ -22,7 +22,7 @@ final class HomeToolsDialog {
         int available=activity.getResources().getDisplayMetrics().heightPixels;
         int height=Math.max(dp(activity,160),Math.min(dp(activity,380),available-dp(activity,290)));
         body.addView(scroll,new LinearLayout.LayoutParams(-1,height));
-        String[][] groups={{"导航与系统","back","home","recents","notifications","quick_settings","lock"},{"截图与录制","screenshot","region","longshot","auto_longshot","record","gif_record"},{"翻译","subtitle","comic"},{"应用与常用工具","recent_apps","favorite_apps","apps","browser","notes","files","settings","password_fill"}};
+        String[][] groups={{"导航与系统","back","home","recents","notifications","quick_settings","lock"},{"截图与录制","screenshot","region","longshot","record","gif_record"},{"翻译","subtitle","comic"},{"应用与常用工具","recent_apps","favorite_apps","apps","browser","notes","files","settings","password_fill"}};
         Map<String,View> tiles=new LinkedHashMap<>();
         Runnable refresh=()->{
             count.setText("已选 "+selected.size()+" 项 · 点按添加或移除");

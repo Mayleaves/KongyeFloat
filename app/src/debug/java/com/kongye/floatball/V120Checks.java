@@ -20,7 +20,7 @@ final class V120Checks {
         }catch(Throwable error){p.edit().putString("qa_v120_art","FAILED "+error).commit();}finally{p.edit().putBoolean("custom_art",custom).putInt("size",size).commit();}});
     }
     static void run(Activity a){count=0;try{
-        ThemePolicy.apply(a);check(Prefs.label("auto_longshot").equals("滚动截图"),"four-character name");
+        ThemePolicy.apply(a);check(Prefs.label("auto_longshot").equals("整屏截图"),"legacy scrolling action");
         Bitmap slider=draw(Ui.icon(a,"quick_settings",Ui.GREEN,48),96,96);for(int y:new int[]{20,48,76})check(Color.alpha(slider.getPixel(48,y))>0,"three slider tracks");slider.recycle();
         for(String name:new String[]{"region","longshot","auto_longshot"}){Bitmap b=draw(Ui.icon(a,name,Ui.GREEN,48),240,240);int x=name.equals("region")?160:name.equals("auto_longshot")?63:80,y=name.equals("region")?200:name.equals("auto_longshot")?185:200;check(Color.alpha(b.getPixel(x,y))==0,name+" scissors have hollow rings");b.recycle();}
         for(String name:new String[]{"screenshot","full_screen","resolution","move_area","lock","info"}){Bitmap b=draw(Ui.icon(a,name,Ui.GREEN,48),96,96);int pixels=0;for(int y=0;y<96;y++)for(int x=0;x<96;x++)if(Color.alpha(b.getPixel(x,y))>0)pixels++;check(pixels>80,name+" glyph renders");b.recycle();}

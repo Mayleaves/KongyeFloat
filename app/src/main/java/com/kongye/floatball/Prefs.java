@@ -30,11 +30,11 @@ final class Prefs {
         };
         String value=canonicalAction(of(c).getString("gesture_" + gesture, fallback));return value.equals("manage_quick")||value.equals("record_stop")?"none":value;
     }
-    static final String[] ACTIONS = {"quick", "manage_quick", "auto_longshot", "menu", "settings", "back", "home", "recents", "recent_apps", "favorite_apps", "notifications", "quick_settings", "screenshot", "region", "longshot", "record", "gif_record", "subtitle", "comic", "record_stop", "notes", "browser", "apps", "files", "lock", "password_fill", "none"};
-    static final String[] LABELS = {"边缘快捷栏", "管理边缘快捷", "滚动截图", "快捷菜单", "打开空叶", "返回", "主页", "最近任务", "最近软件", "常用软件", "通知栏", "快捷设置", "整屏截图", "区域截图", "长截图", "录屏", "录制 GIF", "字幕翻译", "漫画翻译", "停止录屏", "便签", "悬浮浏览器", "应用启动", "打开文件", "锁屏", "填充密码", "不执行"};
-    static String[] quickFunctions(){return new String[]{"manage_quick","menu","settings","back","home","recents","notifications","quick_settings","lock","screenshot","region","longshot","auto_longshot","record","gif_record","subtitle","comic","recent_apps","favorite_apps","apps","browser","notes","files","password_fill"};}
-    static String[] gestureActions(){return new String[]{"none","quick","menu","settings","back","home","recents","notifications","quick_settings","lock","screenshot","region","longshot","auto_longshot","record","gif_record","subtitle","comic","recent_apps","favorite_apps","apps","pick_app","browser","notes","files","password_fill"};}
-    static String canonicalAction(String id){if("text".equals(id))return "region";return "record_silent".equals(id)||"record_sound".equals(id)?"record":id;}
+    static final String[] ACTIONS = {"quick", "manage_quick", "menu", "settings", "back", "home", "recents", "recent_apps", "favorite_apps", "notifications", "quick_settings", "screenshot", "region", "longshot", "record", "gif_record", "subtitle", "comic", "record_stop", "notes", "browser", "apps", "files", "lock", "password_fill", "none"};
+    static final String[] LABELS = {"边缘快捷栏", "管理边缘快捷", "快捷菜单", "打开空叶", "返回", "主页", "最近任务", "最近软件", "常用软件", "通知栏", "快捷设置", "整屏截图", "区域截图", "长截图", "录屏", "录制 GIF", "字幕翻译", "漫画翻译", "停止录屏", "便签", "悬浮浏览器", "应用启动", "打开文件", "锁屏", "填充密码", "不执行"};
+    static String[] quickFunctions(){return new String[]{"manage_quick","menu","settings","back","home","recents","notifications","quick_settings","lock","screenshot","region","longshot","record","gif_record","subtitle","comic","recent_apps","favorite_apps","apps","browser","notes","files","password_fill"};}
+    static String[] gestureActions(){return new String[]{"none","quick","menu","settings","back","home","recents","notifications","quick_settings","lock","screenshot","region","longshot","record","gif_record","subtitle","comic","recent_apps","favorite_apps","apps","pick_app","browser","notes","files","password_fill"};}
+    static String canonicalAction(String id){if("auto_longshot".equals(id))return "screenshot";if("text".equals(id))return "region";return "record_silent".equals(id)||"record_sound".equals(id)?"record":id;}
     static String label(String id) {
         id=canonicalAction(id);if(id.equals("pick_app"))return "指定一个软件...";
         for (int i = 0; i < ACTIONS.length; i++) if (ACTIONS[i].equals(id)) return LABELS[i];

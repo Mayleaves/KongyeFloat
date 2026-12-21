@@ -1,162 +1,299 @@
 package com.kongye.floatball;
 
-import android.content.*;
-import android.graphics.*;
-import android.os.*;
-import android.view.*;
-import android.widget.*;
-import java.util.*;
-import java.util.concurrent.*;
-import java.util.function.Consumer;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.concurrent.ExecutorService;
+import java.util.function.BiConsumer;
 
-/** User-driven local region capture and scroll stitching. Owns only its own overlay windows. */
+/** One full-screen capture session. All transitions run on main, bitmap work on the capture queue. */
 final class AutoCaptureController {
-    private final Context context;private final WindowManager wm;private final Consumer<Boolean> showBall;
-    private final Handler main=new Handler(Looper.getMainLooper());private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private View overlay;private boolean active,automatic,working,finishRequested;private int generation,operation;
-    private CaptureBounds display, frameBounds;
-    private Rect area,scrollArea;private final ArrayList<Bitmap> frames=new ArrayList<>();private final ArrayList<Integer> shifts=new ArrayList<>();
-    private Bitmap pending;private int outputHeight;private TextView status;private boolean alive=true;
-    private Bitmap selectionImage;private RegionResult result;
-    AutoCaptureController(Context c,Consumer<Boolean> showBall){context=c;wm=OverlayWindows.get(c);this.showBall=showBall;}
-    boolean isActive(){return active||result!=null;}
-    boolean allowsBall(){return result!=null&&result.isPinned();}
-    private int dp(float n){return Ui.dp(context,n);}
-    private LinearLayout.LayoutParams half(){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(3),0,dp(3),0);return p;}
-    private void toast(String value){if(alive)Feedback.show(context,value);}
-    void start(boolean longShot){
-        if(active){toast("请先完成或取消当前截图");return;}
-        if(Build.VERSION.SDK_INT<30||AssistService.instance==null){toast("请在 Android 11 或以上开启空叶无障碍服务");return;}
-        display=CaptureBounds.current(wm);active=true;int token=++generation;showBall.accept(false);
-        main.postDelayed(()->{
-            AssistService service=AssistService.instance;if(service==null){cancel();toast("无障碍服务已断开");return;}
-            Rect scroll=longShot?service.scrollableBounds():null;
-            service.captureBitmap((image,error)->{if(token!=generation){if(image!=null)image.recycle();return;}if(image==null){cancel();toast(error);return;}select(image,longShot,scroll);});
-        },350);
+    private final Context context;
+    private final WindowManager windows;
+    private final CaptureBounds display;
+    private final int windowId;
+    private final Bitmap original;
+    private final ExecutorService worker;
+    private final BiConsumer<Bitmap, String> finished;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable timeout = () -> finish("滚动或截图超时，已停止");
+    private View control;
+    private CaptureDisplayWatch watch;
+    private Rect firstTarget;
+    private ScrollDocument document;
+    private boolean done, cancelled, lastSwipeStill;
+    private boolean dragging, inFlight, settle, confirming;
+    private int rowsAtStart;
+    private long keepControlUntil;
+    private int swipes, focusRetries;
+
+    AutoCaptureController(Context context, CaptureBounds display, int windowId, Bitmap original,
+                          ExecutorService worker, BiConsumer<Bitmap, String> finished) {
+        this.context = context;
+        this.windows = OverlayWindows.get(context);
+        this.display = display;
+        this.windowId = windowId;
+        this.original = original;
+        this.worker = worker;
+        this.finished = finished;
     }
-    private void addOverlay(View view,boolean full){
-        removeOverlay();overlay=view;int width=Math.min(context.getResources().getDisplayMetrics().widthPixels-dp(32),dp(420));WindowManager.LayoutParams p=new WindowManager.LayoutParams(full?-1:width,full?-1:-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
-        p.gravity=full?Gravity.TOP|Gravity.LEFT:Gravity.TOP|Gravity.CENTER_HORIZONTAL;p.y=full?0:dp(44);
-        if(Build.VERSION.SDK_INT>=30&&full)p.setFitInsetsTypes(0);
-        if(Build.VERSION.SDK_INT>=28)p.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        try{wm.addView(view,p);}catch(RuntimeException e){overlay=null;cancel();toast("无法打开截图窗口");}
+
+    void start() {
+        watch = CaptureDisplayWatch.start(context, display, () -> finish("屏幕方向已改变，已停止滚动"));
+        if (watch == null) { finish("屏幕尺寸已改变，请重新截图"); return; }
+        // Let the previous focusable preview detach before looking for the underlying app.
+        main.postDelayed(this::locate, 300);
     }
-    private void removeOverlay(){if(overlay!=null){try{wm.removeView(overlay);}catch(IllegalArgumentException ignored){}overlay=null;}}
-    private void select(Bitmap image,boolean longShot,Rect suggestion){
-        selectionImage=image;
-        FrameLayout root=new FrameLayout(context){@Override public boolean dispatchKeyEvent(KeyEvent e){if(e.getKeyCode()==KeyEvent.KEYCODE_BACK){if(e.getAction()==KeyEvent.ACTION_UP){if(!image.isRecycled())image.recycle();cancel();}return true;}return super.dispatchKeyEvent(e);}};root.setFocusableInTouchMode(true);
-        Selection selection=new Selection(context,image);root.addView(selection,new FrameLayout.LayoutParams(-1,-1));
-        frameBounds = new CaptureBounds(image.getWidth(), image.getHeight(), display.rotation());
-        Rect suggested = display.map(suggestion, image.getWidth(), image.getHeight());
-        if(suggested != null && suggested.width() > 50 && suggested.height() > 100) selection.chosen.set(suggested);
-        LinearLayout bar=Ui.column(context);Ui.pad(bar,10,14,10,10);bar.setBackground(Ui.bg(Ui.SURFACE,24,context));bar.setElevation(dp(8));TextView prompt=Ui.text(context,longShot?"框选可滚动的正文区域":"拖动框选要保存的区域",15,Ui.INK,true);Ui.pad(prompt,6,0,6,0);bar.addView(prompt);Ui.gap(bar,12);
-        LinearLayout buttons=Ui.row(context);TextView cancel=Ui.button(context,"取消",false,()->{removeOverlay();if(!image.isRecycled())image.recycle();cancel();});buttons.addView(cancel,half());
-        TextView confirm=Ui.button(context,longShot?"开始长截图":"保存区域",true,()->{
-            Rect chosen=selection.sourceRect();if(chosen.width()<32||chosen.height()<32){toast("请拖动选择更大的区域");return;}
-            if (longShot) {
-                scrollArea = frameBounds.map(chosen, display.width(), display.height());
-                if (scrollArea == null || !display.equals(CaptureBounds.current(wm))) {
-                    cancel();
-                    toast("屏幕尺寸或方向已变化，请重新截图");
-                    return;
-                }
-            }
-            removeOverlay();
-            selectionImage=null;
-            try{if(longShot){area=chosen;Bitmap cropped=CaptureBounds.copy(image,area,720);image.recycle();frames.add(cropped);shifts.add(0);outputHeight=cropped.getHeight();Prefs.of(context).edit().putInt("last_long_frame_count",1).apply();showControls("已截取第 1 屏，选择继续或自动拼接");}
-                else{Bitmap cropped=CaptureBounds.copy(image,chosen,0);if(cropped!=image)image.recycle();finishBitmap(cropped,"Region");}}
-            catch(RuntimeException|OutOfMemoryError e){if(!image.isRecycled())image.recycle();cancel();toast("截图内存不足，请缩小区域");}
-        });LinearLayout.LayoutParams b=half();buttons.addView(confirm,b);bar.addView(buttons);
-        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);position.setMargins(dp(16),dp(44),dp(16),0);root.addView(bar,position);addOverlay(root,true);root.requestFocus();
+
+    private int dp(int value) { return Ui.dp(context, value); }
+
+    // An injected swipe can move outside the button or cancel the tap before UP.
+    // Dispatch the same click as accessibility and keyboard activation, once on DOWN.
+    private static void clickOnPress(View button) {
+        button.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) view.performClick();
+            return true;
+        });
     }
-    private void showControls(String message){
-        if(finishRequested&&!working){finishRequested=false;finishLong();return;}
-        LinearLayout controls=Ui.column(context);Ui.pad(controls,10,12,10,10);controls.setBackground(Ui.bg(Ui.SURFACE,24,context));controls.setElevation(dp(8));status=Ui.text(context,message,13,Ui.INK,false);Ui.pad(status,6,0,6,0);status.setLineSpacing(dp(2),1);status.setMinLines(2);status.setMaxLines(2);status.setEllipsize(android.text.TextUtils.TruncateAt.END);controls.addView(status);Ui.gap(controls,8);
-        LinearLayout row=Ui.row(context);
-        row.addView(Ui.button(context,pending==null?"继续一屏":"整屏追加",false,()->{automatic=false;if(pending!=null){if((long)(outputHeight+pending.getHeight())*pending.getWidth()>12000000){pending.recycle();pending=null;showControls("已达长度上限，请完成预览");return;}append(pending,pending.getHeight());pending=null;showControls("已按整屏追加；可继续或完成");}else next();}),half());
-        row.addView(Ui.button(context,automatic?"停止自动":"自动拼接",false,()->{automatic=!automatic;if(automatic)next();else showControls("自动已停止，可完成预览");}),half());
-        controls.addView(row);
-        Ui.gap(controls,8);
-        LinearLayout second=Ui.row(context);
-        // Use normal button dispatch so lifting outside or cancelling cannot discard a capture.
-        second.addView(Ui.button(context,"完成预览",true,this::finishLong),half());
-        second.addView(Ui.button(context,"取消",false,this::cancel),half());
-        controls.addView(second);
-        addOverlay(controls,false);
+
+    private void showControl() {
+        LinearLayout bar = Ui.row(context);
+        Ui.softShadow(bar);
+        Ui.pad(bar, 14, 5, 5, 5);
+        TextView progress = Ui.text(context, "正在滚动截图", 13, Ui.INK, true);
+        progress.setSingleLine();
+        bar.addView(progress);
+        View stop = Ui.action(context, "stop", "停止", "停止滚动截图", () -> finish(null));
+        clickOnPress(stop);
+        Ui.pad(stop, 10, 0, 12, 0);
+        LinearLayout.LayoutParams button = new LinearLayout.LayoutParams(-2, dp(42));
+        button.leftMargin = dp(12);
+        bar.addView(stop, button);
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(-2, -2,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        params.y = dp(8);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            params.setFitInsetsTypes(0);
+            params.y += context.getSystemService(WindowManager.class).getCurrentWindowMetrics().getWindowInsets()
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+        }
+        params.setTitle("空叶滚动截图");
+        windows.addView(bar, params);
+        control = bar;
     }
-    private void next(){
-        if(working||!active)return;if(pending!=null){toast("请先整屏追加或完成预览");automatic=false;return;}
-        if(frames.size()>=10){automatic=false;showControls("已达到 10 屏上限，请完成预览");return;}
-        if (!display.equals(CaptureBounds.current(wm))) {
-            automatic=false;
-            showControls("屏幕尺寸或方向已变化，可保存已截部分");
+
+    private boolean samePage() {
+        if (done) return false;
+        if (watch == null || !watch.valid()) { finish("屏幕尺寸已改变，已停止滚动"); return false; }
+        if (AssistService.instance == null) { finish("无障碍服务已断开"); return false; }
+        if (windowId < 0 || ScrollTarget.windowId(AssistService.instance) != windowId) {
+            finish("页面已变化，请重新截图");
+            return false;
+        }
+        return true;
+    }
+
+    private void locate() {
+        // Accessibility can still report the retired preview as focused for a notification interval.
+        if (!done && windowId >= 0 && AssistService.instance != null
+                && ScrollTarget.windowId(AssistService.instance) < 0 && focusRetries++ < 6) {
+            main.postDelayed(this::locate, 150);
             return;
         }
-        AssistService service=AssistService.instance;if(service==null){automatic=false;showControls("无障碍已断开，可保存已截部分");return;}
-        working=true;int token=generation;int step=++operation;main.postDelayed(()->{if(token==generation&&step==operation&&working){operation++;working=false;automatic=false;showControls("滚动或截图超时，可保存已截部分或继续");}},6000);if(status!=null)status.setText("正在滚动，可随时完成或取消");
-        service.scrollPage(scrollArea,()->main.postDelayed(()->{
-            if(token!=generation||step!=operation)return;AssistService current=AssistService.instance;if(current==null){working=false;automatic=false;showControls("无障碍已断开，可完成预览");return;}
-            if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
-            main.postDelayed(()->{
-            if(token!=generation||step!=operation)return;
-            current.captureBitmap((image,error)->{
-                if(token!=generation||step!=operation){if(image!=null)image.recycle();return;}
-                if(overlay!=null)overlay.setVisibility(View.VISIBLE);
-                if(image==null){working=false;automatic=false;showControls(error+"；可保存已截部分");return;}
-                if (image.getWidth() != frameBounds.width() || image.getHeight() != frameBounds.height()
-                        || !display.equals(CaptureBounds.current(wm))) {
-                    image.recycle();
-                    working=false;
-                    automatic=false;
-                    showControls("屏幕尺寸或方向已变化，可保存已截部分");
+        if (!samePage()) return;
+        try {
+            firstTarget = ScrollTarget.find(AssistService.instance, windowId, display);
+            if (firstTarget == null) { finish("未找到可向下滚动的区域"); return; }
+            showControl();
+            main.postDelayed(this::begin, 150);
+        } catch (RuntimeException unavailable) {
+            finish("当前页面无法继续滚动");
+        }
+    }
+
+    private void begin() {
+        if (!samePage()) return;
+        Rect body = display.map(firstTarget, original.getWidth(), original.getHeight());
+        int[] pos = new int[2];
+        control.getLocationOnScreen(pos);
+        int bottom = pos[1] + control.getHeight() + dp(12);
+        int below = (int) Math.ceil((double) bottom * original.getHeight() / display.height());
+        if (control.getHeight() == 0 || body == null || below > body.top + body.height() / 3) {
+            finish("滚动区域太小，请调整页面后重试");
+            return;
+        }
+        document = new ScrollDocument(original, body, below);
+        scroll();
+    }
+
+    private void scroll() {
+        if (!samePage()) return;
+        if (swipes >= 40) { finish("已达到滚动次数上限"); return; }
+        swipes++;
+        rowsAtStart = document.addedRows();
+        dragging = true;
+        settle = false;
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, 8000);
+        new ScrollDrag(AssistService.instance, firstTarget, this::advance, this::endDrag).start();
+    }
+
+    private boolean advance(boolean sample) {
+        if (settle || !samePage()) return false;
+        // Never queue up screenshots. Brake if a slow capture would exhaust the overlap.
+        if (sample) {
+            // On a confirmation drag, compare only after the edge has sprung back.
+            if (confirming || inFlight) { settle = true; return false; }
+            capture(false, false);
+        }
+        return !done;
+    }
+
+    private void endDrag(ScrollDrag.Outcome outcome) {
+        dragging = false;
+        if (done) return;
+        if (outcome == ScrollDrag.Outcome.REJECTED) {
+            finish("无法继续滚动，已保留截图");
+        } else if (outcome == ScrollDrag.Outcome.CANCELLED) {
+            // A physical touch may cancel our drag before DOWN reaches the stop button.
+            keepControlUntil = android.os.SystemClock.uptimeMillis() + 250;
+            finish(null);
+        } else if (inFlight) {
+            // The callback will collect the resting frame once the queue is free.
+            settle = true;
+        } else if (settle) {
+            waitForRest();
+        } else {
+            // Hand off immediately. Do not wait for the page to become stationary.
+            lastSwipeStill = false;
+            scroll();
+        }
+    }
+
+    private void waitForRest() {
+        // A deeply stretched list can still be springing back 500 ms after UP.
+        // This delay is only used after braking, never between normal frames.
+        main.postDelayed(() -> capture(true, false), 740);
+    }
+
+    private void capture(boolean resting, boolean retry) {
+        if (!samePage()) return;
+        inFlight = true;
+        try {
+            // Copy the hardware buffer off main so the next stroke can start on time.
+            AssistService.instance.captureBitmap(java.util.concurrent.ForkJoinPool.commonPool(),
+                    (frame, error) -> main.post(() -> compare(frame, error, resting, retry)));
+        } catch (RuntimeException unavailable) {
+            finish("截图暂不可用，已停止滚动");
+        }
+    }
+
+    private void compare(Bitmap frame, String error, boolean resting, boolean retry) {
+        if (!samePage()) { if (frame != null) frame.recycle(); return; }
+        if (frame == null) { finish(error); return; }
+        worker.execute(() -> {
+            try {
+                ScrollDocument.Result result = document.append(frame, resting);
+                main.post(() -> onFrame(result, resting, retry));
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                main.post(() -> finish("无法继续拼接，已停止滚动"));
+            }
+        });
+    }
+
+    private void onFrame(ScrollDocument.Result result, boolean resting, boolean retry) {
+        if (done) return;
+        inFlight = false;
+        switch (result) {
+            case ADDED -> {
+                if (!resting && document.slowed()) settle = true;
+            }
+            case STILL -> settle = true;
+            case NO_MATCH -> {
+                if (!resting) settle = true;
+                else {
+                    if (retry) finish("画面无法对齐，已停止滚动");
+                    else main.postDelayed(() -> capture(true, true), 500);
                     return;
                 }
-                Bitmap frame;
-                try{frame=CaptureBounds.copy(image,area,720);image.recycle();Bitmap previous=frames.get(frames.size()-1);int w=frame.getWidth(),h=frame.getHeight();if(w!=previous.getWidth()||h!=previous.getHeight()){frame.recycle();working=false;automatic=false;showControls("画面尺寸变化，请完成预览");return;}int[] oldPixels=new int[w*h],newPixels=new int[w*h];previous.getPixels(oldPixels,0,w,0,0,w,h);frame.getPixels(newPixels,0,w,0,0,w,h);
-                    worker.execute(()->{int shift=FrameStitcher.findShift(oldPixels,newPixels,w,h);main.post(()->{if(token!=generation||step!=operation){frame.recycle();return;}working=false;if(shift==0){frame.recycle();automatic=false;showControls("已到页面底部或画面未变化，请完成预览");}else if(shift<0){pending=frame;automatic=false;showControls("无法可靠对齐：可整屏追加或完成预览");}else if((long)(outputHeight+shift)*w>12000000){frame.recycle();automatic=false;showControls("已达图片长度上限，请完成预览");}else{append(frame,shift);showControls("已拼接 "+frames.size()+" 屏");if(automatic)main.postDelayed(this::next,500);}});});
-                }catch(RuntimeException|OutOfMemoryError e){if(!image.isRecycled())image.recycle();working=false;automatic=false;showControls("内存不足，请保存已截部分");}
-            });
-            },220);
-        },120));
-    }
-    private void append(Bitmap frame,int shift){Prefs.of(context).edit().putInt("last_long_frame_count",frames.size()+1).putInt("last_long_shift",shift).putInt("last_long_source_width",area.width()).putInt("last_long_output_width",frame.getWidth()).apply();frames.add(frame);shifts.add(shift);outputHeight+=shift;}
-    private void finishLong(){
-        if(working){finishRequested=true;automatic=false;if(status!=null)status.setText("本屏处理完后进入预览");return;}if(frames.isEmpty()){cancel();return;}
-        ArrayList<Bitmap> owned=new ArrayList<>(frames);ArrayList<Integer> offsets=new ArrayList<>(shifts);int height=outputHeight,width=owned.get(0).getWidth();frames.clear();shifts.clear();if(pending!=null){pending.recycle();pending=null;}removeOverlay();status=null;active=true;working=true;automatic=false;int token=++generation;showBall.accept(false);
-        worker.execute(()->{Bitmap result=null;String message;try{result=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(result);int y=0;for(int i=0;i<owned.size();i++){Bitmap part=owned.get(i);int amount=i==0?part.getHeight():offsets.get(i);canvas.drawBitmap(part,new Rect(0,part.getHeight()-amount,width,part.getHeight()),new Rect(0,y,width,y+amount),null);y+=amount;}message=null;}catch(Exception|OutOfMemoryError e){if(result!=null){result.recycle();result=null;}message="长截图合成失败，请检查可用内存";}finally{for(Bitmap part:owned)part.recycle();}Bitmap ready=result;String value=message;main.post(()->{if(!alive||token!=generation){if(ready!=null)ready.recycle();return;}working=false;if(ready!=null){active=true;showBall.accept(false);this.result=new RegionResult(context,ready,worker,()->{this.result=null;active=false;showBall.accept(true);},showBall,"Long");}else{active=false;showBall.accept(true);toast(value);}});});
-    }
-    private void finishBitmap(Bitmap image,String prefix){removeOverlay();active=true;++generation;showBall.accept(false);result=new RegionResult(context,image,worker,()->{result=null;active=false;showBall.accept(true);},showBall,prefix);}
-
-    void cancel(){if(result!=null){RegionResult old=result;result=null;old.close();}++generation;main.removeCallbacksAndMessages(null);removeOverlay();status=null;if(selectionImage!=null&&!selectionImage.isRecycled())selectionImage.recycle();selectionImage=null;for(Bitmap bitmap:frames)bitmap.recycle();frames.clear();shifts.clear();if(pending!=null){pending.recycle();pending=null;}active=false;working=false;automatic=false;finishRequested=false;showBall.accept(true);}
-    void destroy(){alive=false;cancel();worker.shutdown();}
-    private static class Selection extends View {
-        final Bitmap image;final Paint paint=new Paint(3);final RectF chosen=new RectF();float downX,downY;
-        private final Rect target = new Rect();
-        private String dimensions;
-        private int labelWidth = -1, labelHeight = -1;
-
-        private void updateDimensions() {
-            int width = (int) chosen.width(), height = (int) chosen.height();
-            if (width != labelWidth || height != labelHeight) {
-                labelWidth = width;
-                labelHeight = height;
-                dimensions = width + " × " + height;
             }
+            case RESIZED -> { finish("屏幕尺寸已改变，已停止滚动"); return; }
+            case LIMIT -> { finish("已达到长图尺寸上限"); return; }
         }
-        Selection(Context c,Bitmap image){super(c);this.image=image;paint.setTextSize(Ui.dp(c,13));setContentDescription("拖动选择截图区域");}
-        Rect sourceRect(){float sx=image.getWidth()/(float)Math.max(1,getWidth()),sy=image.getHeight()/(float)Math.max(1,getHeight());return new Rect(Math.max(0,(int)(chosen.left*sx)),Math.max(0,(int)(chosen.top*sy)),Math.min(image.getWidth(),(int)(chosen.right*sx)),Math.min(image.getHeight(),(int)(chosen.bottom*sy)));}
-        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
-            target.set(0,0,w,h);
-            if (chosen.isEmpty()) chosen.set(w*.05f,h*.24f,w*.95f,h*.86f);
-            else {
-                float sx = w / (float) (oldW > 0 ? oldW : image.getWidth());
-                float sy = h / (float) (oldH > 0 ? oldH : image.getHeight());
-                chosen.set(chosen.left*sx,chosen.top*sy,chosen.right*sx,chosen.bottom*sy);
+        if (resting) {
+            // Compare the net displacement after any edge bounce. Only two
+            // separate drags without progress confirm the bottom.
+            int rows = document.addedRows();
+            boolean still = rows == rowsAtStart;
+            if (still && lastSwipeStill) {
+                finish(rows == 0 ? "当前已在页面底部" : "已滚动到底部");
+                return;
             }
-            updateDimensions();
+            lastSwipeStill = still;
+            // A correction to the footer is not forward progress. Keep using
+            // short checks until the page actually moves forward again.
+            confirming = result == ScrollDocument.Result.STILL || document.slowed();
+            scroll();
+        } else if (!dragging) waitForRest();
+    }
+
+    void cancel() {
+        cancelled = true;
+        removeControl();
+        finish(null);
+    }
+
+    private void removeControl() {
+        if (control != null) {
+            try { windows.removeViewImmediate(control); } catch (IllegalArgumentException ignored) {}
+            control = null;
         }
-        @Override protected void onDraw(Canvas canvas){if(image.isRecycled())return;canvas.drawBitmap(image,null,target,paint);paint.setColor(0x99000000);paint.setStyle(Paint.Style.FILL);canvas.drawRect(0,0,getWidth(),chosen.top,paint);canvas.drawRect(0,chosen.bottom,getWidth(),getHeight(),paint);canvas.drawRect(0,chosen.top,chosen.left,chosen.bottom,paint);canvas.drawRect(chosen.right,chosen.top,getWidth(),chosen.bottom,paint);paint.setColor(0xFF83CCA8);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(4);canvas.drawRect(chosen,paint);paint.setStyle(Paint.Style.FILL);canvas.drawText(dimensions,chosen.left+12,chosen.bottom-14,paint);}
-        @Override public boolean onTouchEvent(MotionEvent e){float x=Math.max(0,Math.min(getWidth(),e.getX())),y=Math.max(0,Math.min(getHeight(),e.getY()));if(e.getActionMasked()==MotionEvent.ACTION_DOWN){downX=x;downY=y;chosen.set(x,y,x,y);}else if(e.getActionMasked()==MotionEvent.ACTION_MOVE||e.getActionMasked()==MotionEvent.ACTION_UP){chosen.set(Math.min(x,downX),Math.min(y,downY),Math.max(x,downX),Math.max(y,downY));if(e.getActionMasked()==MotionEvent.ACTION_UP)performClick();}updateDimensions();invalidate();return true;}
-        @Override public boolean performClick(){super.performClick();return true;}
+    }
+
+    private void finish(String reason) {
+        if (done) return;
+        done = true;
+        // A queued bitmap callback still needs to recycle its frame after cancellation.
+        main.removeCallbacks(timeout);
+        if (watch != null) watch.close();
+        // Queue behind any in-flight comparison. No bitmap is recycled under the worker.
+        boolean discard = cancelled;
+        worker.execute(() -> {
+            Bitmap joined = null;
+            String message = reason;
+            try {
+                if (document != null && !discard) joined = document.render();
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                message = "长图生成失败，已保留原截图";
+            } finally {
+                if (document != null) document.release();
+            }
+            Bitmap result = joined;
+            String status = message;
+            main.postDelayed(() -> {
+                if (cancelled) {
+                    original.recycle();
+                    if (result != null) result.recycle();
+                } else {
+                    // Attach the preview before retiring the control. Never expose the
+                    // underlying app through a gap while the long bitmap is being rendered.
+                    try { finished.accept(result, status); }
+                    finally { main.postDelayed(this::removeControl, 80); }
+                }
+            }, Math.max(0L, keepControlUntil - android.os.SystemClock.uptimeMillis()));
+        });
     }
 }

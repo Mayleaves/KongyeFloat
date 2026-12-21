@@ -842,7 +842,7 @@ public class FloatService extends Service {
         boolean recordingKeyboard=(action.equals("record")||action.equals("gif_record"))&&RecordingLaunch.keyboardVisible();
         if(captures!=null&&captures.isActive()&&!captures.allowsBall()){toast("请先完成或取消当前截图");return;}
         if("quick".equals(action)){if(touch==null||!touch.pressed)return;closeToolPanels();int[] center=ballCenter();if(center!=null)quickDock.show(center[0],center[1]);return;}
-        if((subtitles.isActive()||comicActive())&&java.util.Set.of("region","longshot","auto_longshot","screenshot","record","gif_record").contains(action)){toast("请先关闭字幕翻译");return;}
+        if((subtitles.isActive()||comicActive())&&java.util.Set.of("region","longshot","screenshot","record","gif_record").contains(action)){toast("请先关闭字幕翻译");return;}
         if("menu".equals(action)&&comicActive()){comics.showActions();return;}
         if("menu".equals(action)){if(panel!=null||browser!=null&&!browser.isPinned())closeToolPanels();else showMenu();return;}
         closeToolPanels();vibrate();if(action.startsWith("edit_slot:")){try{launch(new Intent(this,QuickSettingsActivity.class).putExtra("edit_slot",Integer.parseInt(action.substring(10))));}catch(NumberFormatException ignored){}return;}if(action.startsWith("app:")){launchApp(action.substring(4));return;}
@@ -858,7 +858,6 @@ public class FloatService extends Service {
             case "favorite_apps" -> showApps("favorites");
             case "manage_apps" -> showApps("manage");
             case "manage_quick" -> launch(new Intent(this,QuickSettingsActivity.class));
-            case "auto_longshot" -> captures.startAutomatic();
             case "region" -> captures.start(false);
             case "longshot" -> captures.start(true);
             case "record", "gif_record" -> {Intent request=new Intent(this,ScreenRecordingActivity.class).putExtra("gif",action.equals("gif_record"));RecordingLaunch.open(recordingKeyboard,()->{if(current()==this&&running&&!stopping&&vaultRequest==vaultStartGeneration)launch(request);});}
