@@ -6,7 +6,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityWindowInfo;
 
-/** Deliver IME dismissal to the editor before the transparent capture host pauses it. */
+/** Let an already open IME settle before positioning the recording controls. */
 final class RecordingLaunch {
     private static final Handler main=new Handler(Looper.getMainLooper());
     static boolean keyboardVisible(){
@@ -24,8 +24,7 @@ final class RecordingLaunch {
         main.post(new Runnable(){
             @Override public void run(){
                 if(keyboardVisible()&&SystemClock.uptimeMillis()<deadline){main.postDelayed(this,24);return;}
-                // The foreground editor must finish applying its IME insets
-                // before the capture permission host pauses its activity.
+                // Let the foreground editor finish applying its IME insets.
                 main.postDelayed(launch,160);
             }
         });

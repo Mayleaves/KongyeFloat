@@ -42,6 +42,8 @@ public class FloatService extends Service {
     private BallTouch touch;
     private boolean captureInFlight;
     private CaptureController captures;
+    private RecordingSetup recordingSetup;
+    private CaptureDisplayWatch setupDisplay;
     private SubtitleSession subtitles;
     private ComicSession comics;
     private boolean comicActive(){return comics!=null&&comics.isActive();}
@@ -170,6 +172,7 @@ public class FloatService extends Service {
         @Override public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 screenChanged(false);
+                closeRecordingSetup();
                 clearRecovery();
                 vaultStartGeneration++;
                 if (passwordFill != null) passwordFill.cancel();
@@ -478,6 +481,7 @@ public class FloatService extends Service {
     int[] recordingAnchor(){int size=ballParams==null?dp(48):ballParams.width;return new int[]{Math.max(0,Math.min(screenWidth()-dp(58),(ballParams==null?screenWidth()-size:ballParams.x)+size/2-dp(27))),Math.max(dp(30),Math.min(screenHeight()-dp(66),(ballParams==null?screenHeight()/3:ballParams.y)+(ballParams==null?size:ballParams.height)/2-dp(27)))};}
     void recordingChanged(){if(ScreenRecordingService.running){closePanel();hideCaptureTarget();if(touch!=null){touch.pressed=false;handler.removeCallbacks(touch.single);handler.removeCallbacks(touch.hold);handler.removeCallbacks(touch.arm);}}applyPolicy();wakeBall();}
     private void stopWithMotion(){
+        closeRecordingSetup();
         subtitles.stop();stopComics();
         endBallResize();
         if(stopping)return;stopping=true;running=false;MainActivity.runningChanged();closePanel();hideCaptureTarget();clearRecovery();handler.removeCallbacks(fade);
@@ -836,10 +840,74 @@ public class FloatService extends Service {
         service.ball.getLocationOnScreen(position);
         return new Rect(position[0],position[1],position[0]+service.ball.getWidth(),position[1]+service.ball.getHeight());
     }
+    // The foreground activity remains resumed throughout selection. Only Start
+    // needs an activity, to obtain a fresh projection grant for this selection.
+    private void showRecordingSetup(boolean gif, RecordingSpec previous) {
+        if (current() != this || !running || stopping || !interactive) return;
+        if (ScreenRecordingService.running) {
+            startService(new Intent(this, ScreenRecordingService.class).setAction(ScreenRecordingService.SHOW));
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            toast("请先允许悬浮窗权限");
+            return;
+        }
+        closeRecordingSetup();
+        try {
+            RecordingSetup next = new RecordingSetup(this, gif, this::requestRecording, this::closeRecordingSetup);
+            recordingSetup = next;
+            if (previous != null) next.restore(previous);
+            setupDisplay = CaptureDisplayWatch.start(this, next.spec.display(), () -> {
+                if (recordingSetup == next) showRecordingSetup(next.spec.gif, next.snapshot());
+            });
+            if (setupDisplay == null) {
+                closeRecordingSetup();
+                toast("录制区域已失效，请重新选择");
+                return;
+            }
+            next.show();
+        } catch (RuntimeException unavailable) {
+            closeRecordingSetup();
+            toast("无法打开录制选区，请重新尝试");
+        }
+    }
+
+    void closeRecordingSetup() {
+        if (setupDisplay != null) setupDisplay.close();
+        setupDisplay = null;
+        if (recordingSetup != null) recordingSetup.remove();
+        recordingSetup = null;
+    }
+
+    static void resumeRecordingSetup(Context context, RecordingSpec spec) {
+        FloatService owner = current();
+        if (owner == null || owner.stopping || !running) {
+            Feedback.show(context, "请开启悬浮球后重新选择录制区域");
+        } else if (owner.recordingSetup == null) {
+            owner.showRecordingSetup(spec.gif, spec);
+        }
+    }
+
+    private void requestRecording() {
+        if (recordingSetup == null || setupDisplay == null || !setupDisplay.valid()) return;
+        Intent request = recordingSetup.spec.write(new Intent(this, ScreenRecordingActivity.class))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(request);
+            closeRecordingSetup();
+        } catch (RuntimeException unavailable) {
+            toast("无法请求录制授权");
+        }
+    }
+
     void perform(String action){
         if(action==null||!running||captureInFlight)return;action=Prefs.canonicalAction(action);if("none".equals(action))return;
         int vaultRequest=++vaultStartGeneration;if(passwordFill!=null)passwordFill.cancel();
         boolean recordingKeyboard=(action.equals("record")||action.equals("gif_record"))&&RecordingLaunch.keyboardVisible();
+        if (recordingSetup != null && java.util.Set.of("region","longshot","screenshot","subtitle","comic").contains(action)) {
+            toast("请先关闭录制选区");
+            return;
+        }
         if(captures!=null&&captures.isActive()&&!captures.allowsBall()){toast("请先完成或取消当前截图");return;}
         if("quick".equals(action)){if(touch==null||!touch.pressed)return;closeToolPanels();int[] center=ballCenter();if(center!=null)quickDock.show(center[0],center[1]);return;}
         if((subtitles.isActive()||comicActive())&&java.util.Set.of("region","longshot","screenshot","record","gif_record").contains(action)){toast("请先关闭字幕翻译");return;}
@@ -860,7 +928,12 @@ public class FloatService extends Service {
             case "manage_quick" -> launch(new Intent(this,QuickSettingsActivity.class));
             case "region" -> captures.start(false);
             case "longshot" -> captures.start(true);
-            case "record", "gif_record" -> {Intent request=new Intent(this,ScreenRecordingActivity.class).putExtra("gif",action.equals("gif_record"));RecordingLaunch.open(recordingKeyboard,()->{if(current()==this&&running&&!stopping&&vaultRequest==vaultStartGeneration)launch(request);});}
+            case "record", "gif_record" -> {
+                boolean gif = action.equals("gif_record");
+                RecordingLaunch.open(recordingKeyboard, () -> {
+                    if (vaultRequest == vaultStartGeneration) showRecordingSetup(gif, null);
+                });
+            }
             case "record_stop" -> {if(ScreenRecordingService.running)startService(new Intent(this,ScreenRecordingService.class).setAction(ScreenRecordingService.STOP));else toast("当前没有正在进行的录屏");}
             case "files" -> FilePickerActivity.open(this);
             case "settings" -> {if(!MainActivity.hideIfVisible())try{AppMotion.open(this);}catch(RuntimeException e){toast("无法打开，请在主界面重试");}}
@@ -989,6 +1062,7 @@ public class FloatService extends Service {
     void stopSubtitles(){if(subtitles!=null)subtitles.stop();stopComics();}
     @Override public void onDestroy() {
         stopping = true;
+        closeRecordingSetup();
         AccessibilityRecovery.detach(this);
         interactive = false;
         stopGeneration++;

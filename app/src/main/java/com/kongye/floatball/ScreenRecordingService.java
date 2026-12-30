@@ -210,7 +210,9 @@ public class ScreenRecordingService extends Service {
         }
         stopSelf();
     }
-    private void returnToSetup(){if(spec==null)return;Intent setup=spec.write(new Intent(this,ScreenRecordingActivity.class)).putExtra("resume_setup",true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);try{startActivity(setup);}catch(RuntimeException e){Feedback.show(this,"无法返回录制准备，请重新打开录制");}}
+    private void returnToSetup() {
+        if (spec != null) FloatService.resumeRecordingSetup(this, spec);
+    }
     private void release(){if(released)return;released=true;
         stopWatchingDisplay();
         removeRegionBoundary();running=false;ending=true;FloatService ball=FloatService.current();if(ball!=null)ball.recordingChanged();main.removeCallbacksAndMessages(null);removeControl();if(ink!=null)ink.close();Prefs.of(this).edit().putString("recording_state","idle").apply();if(projection!=null){
